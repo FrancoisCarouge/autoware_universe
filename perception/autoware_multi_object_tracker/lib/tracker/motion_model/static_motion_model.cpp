@@ -16,7 +16,6 @@
 
 #include "autoware/multi_object_tracker/tracker/motion_model/static_motion_model.hpp"
 
-#include <Eigen/Core>
 #include <autoware_utils_geometry/msg/covariance.hpp>
 
 namespace autoware::multi_object_tracker
@@ -42,13 +41,12 @@ bool StaticMotionModel::initialize(
   const std::array<double, 36> & pose_cov)
 {
   // initialize state vector X
-  StateVec X(DIM, 1);
-  X << x, y;
+  const auto X = typed::from_values<StateVec>(x, y);
 
   // initialize covariance matrix P
-  StateMat P = StateMat::Zero(DIM, DIM);
-  P(IDX::X, IDX::X) = pose_cov[XYZRPY_COV_IDX::X_X];
-  P(IDX::Y, IDX::Y) = pose_cov[XYZRPY_COV_IDX::Y_Y];
+  StateMat P{};
+  typed::set<IDX::X, IDX::X>(P, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<IDX::Y, IDX::Y>(P, pose_cov[XYZRPY_COV_IDX::Y_Y]);
 
   return MotionModel::initialize(time, X, P);
 }
@@ -60,21 +58,20 @@ bool StaticMotionModel::updateStatePose(
   if (!checkInitialized()) return false;
 
   // update state, without velocity
-  constexpr int DIM_Y = 2;
+  using Output = typed::Vector<typed::Length, typed::Length>;
 
   // update state
-  Eigen::Matrix<double, DIM_Y, 1> Y;
-  Y << x, y;
+  const auto Y = typed::from_values<Output>(x, y);
 
-  Eigen::Matrix<double, DIM_Y, DIM> C = Eigen::Matrix<double, DIM_Y, DIM>::Zero();
-  C(0, IDX::X) = 1.0;
-  C(1, IDX::Y) = 1.0;
+  MeasModelMat<Output> C{};
+  typed::set<0, IDX::X>(C, 1.0);
+  typed::set<1, IDX::Y>(C, 1.0);
 
-  Eigen::Matrix<double, DIM_Y, DIM_Y> R = Eigen::Matrix<double, DIM_Y, DIM_Y>::Zero();
-  R(0, 0) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(0, 1) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(1, 0) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(1, 1) = pose_cov[XYZRPY_COV_IDX::Y_Y];
+  MeasMat<Output> R{};
+  typed::set<0, 0>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<0, 1>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<1, 0>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<1, 1>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
 
   return ekf_.update(Y, C, R);
 }
@@ -89,8 +86,8 @@ bool StaticMotionModel::adjustPosition(const double & x, const double & y)
   StateMat P_t;
   ekf_.getX(X_t);
   ekf_.getP(P_t);
-  X_t(IDX::X) += x;
-  X_t(IDX::Y) += y;
+  typed::set<IDX::X>(X_t, typed::get<IDX::X>(X_t) + x);
+  typed::set<IDX::Y>(X_t, typed::get<IDX::Y>(X_t) + y);
   ekf_.init(X_t, P_t);
 
   return true;
@@ -117,18 +114,18 @@ bool StaticMotionModel::predictStateStep(const double dt, KalmanFilter & ekf) co
 
   // Predict state vector X t+1
   StateVec X_next_t;  // predicted state
-  X_next_t(IDX::X) = X_t(IDX::X);
-  X_next_t(IDX::Y) = X_t(IDX::Y);
+  typed::set<IDX::X>(X_next_t, typed::get<IDX::X>(X_t));
+  typed::set<IDX::Y>(X_next_t, typed::get<IDX::Y>(X_t));
 
   // State transition matrix A
-  StateMat A = StateMat::Identity();
+  ProcessMat A = typed::identity<ProcessMat>;
 
   // Process noise covariance Q
-  StateMat Q = StateMat::Zero();
-  Q(IDX::X, IDX::X) = motion_params_.q_cov_x * dt * dt;
-  Q(IDX::X, IDX::Y) = 0.0;
-  Q(IDX::Y, IDX::Y) = motion_params_.q_cov_y * dt * dt;
-  Q(IDX::Y, IDX::X) = 0.0;
+  StateMat Q{};
+  typed::set<IDX::X, IDX::X>(Q, motion_params_.q_cov_x * dt * dt);
+  typed::set<IDX::X, IDX::Y>(Q, 0.0);
+  typed::set<IDX::Y, IDX::Y>(Q, motion_params_.q_cov_y * dt * dt);
+  typed::set<IDX::Y, IDX::X>(Q, 0.0);
 
   // predict state
   return ekf.predict(X_next_t, A, Q);
@@ -146,8 +143,8 @@ bool StaticMotionModel::getPredictedState(
   }
 
   // set position
-  pose.position.x = X(IDX::X);
-  pose.position.y = X(IDX::Y);
+  pose.position.x = typed::get<IDX::X>(X);
+  pose.position.y = typed::get<IDX::Y>(X);
   pose.position.z = z_;
   pose.orientation = orientation_;
 
@@ -164,10 +161,10 @@ bool StaticMotionModel::getPredictedState(
   constexpr double rr_cov = 0.1 * 0.1;   // TODO(yukkysaito) Currently tentative
   constexpr double pp_cov = 0.1 * 0.1;   // TODO(yukkysaito) Currently tentative
   constexpr double yaw_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
-  pose_cov[XYZRPY_COV_IDX::X_X] = P(IDX::X, IDX::X);
-  pose_cov[XYZRPY_COV_IDX::X_Y] = P(IDX::X, IDX::Y);
-  pose_cov[XYZRPY_COV_IDX::Y_X] = P(IDX::Y, IDX::X);
-  pose_cov[XYZRPY_COV_IDX::Y_Y] = P(IDX::Y, IDX::Y);
+  pose_cov[XYZRPY_COV_IDX::X_X] = typed::get<IDX::X, IDX::X>(P);
+  pose_cov[XYZRPY_COV_IDX::X_Y] = typed::get<IDX::X, IDX::Y>(P);
+  pose_cov[XYZRPY_COV_IDX::Y_X] = typed::get<IDX::Y, IDX::X>(P);
+  pose_cov[XYZRPY_COV_IDX::Y_Y] = typed::get<IDX::Y, IDX::Y>(P);
   pose_cov[XYZRPY_COV_IDX::Z_Z] = zz_cov;
   pose_cov[XYZRPY_COV_IDX::ROLL_ROLL] = rr_cov;
   pose_cov[XYZRPY_COV_IDX::PITCH_PITCH] = pp_cov;

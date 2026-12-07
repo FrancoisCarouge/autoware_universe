@@ -249,11 +249,31 @@ TEST(BlendAxleCovariance, CommonLateralBiasDoesNotRotate)
 // ---------------------------------------------------------------------------------------------
 namespace
 {
+// The numbers of the typed state and covariance, each in the unit of its element, for the checks
+using StateNumbers = Eigen::Matrix<double, 6, 1>;
+using CovarianceNumbers = Eigen::Matrix<double, 6, 6>;
+
+void predictedNumbers(
+  const BicycleMotionModel & model, const rclcpp::Time & time, StateNumbers & x,
+  CovarianceNumbers & p)
+{
+  BicycleMotionModel::StateVec typed_x;
+  BicycleMotionModel::StateMat typed_p;
+  // Base overload returning the raw 6x6 covariance (hidden by the derived pose/twist overload).
+  model.BicycleMotionModel::MotionModel::getPredictedState(time, typed_x, typed_p);
+  for (int i = 0; i < 6; ++i) {
+    x(i) = typed::value_at(typed_x, i);
+    for (int j = 0; j < 6; ++j) {
+      p(i, j) = typed::value_at(typed_p, i, j);
+    }
+  }
+}
+
 constexpr double kQStepSeconds = 0.1;  // single sub-step (< dt_max = 0.11)
 
 // Predict one step from P = 0 and return the full state covariance (= process noise Q of that
 // step).
-BicycleMotionModel::StateMat processNoiseFromZero(const double yaw)
+CovarianceNumbers processNoiseFromZero(const double yaw)
 {
   BicycleMotionModel model;
   model.setMotionParams(
@@ -265,16 +285,14 @@ BicycleMotionModel::StateMat processNoiseFromZero(const double yaw)
     startTime(), 0.0, 0.0, yaw, zero_cov, 5.0 /*vel_long*/, 0.0 /*vel_long_cov*/, 0.0 /*vel_lat*/,
     0.0 /*vel_lat_cov*/, kVehicleLength);
 
-  BicycleMotionModel::StateVec x;
-  BicycleMotionModel::StateMat p;
-  // Base overload returning the raw 6x6 covariance (hidden by the derived pose/twist overload).
-  model.MotionModel<6>::getPredictedState(
-    startTime() + rclcpp::Duration::from_seconds(kQStepSeconds), x, p);
+  StateNumbers x;
+  CovarianceNumbers p;
+  predictedNumbers(model, startTime() + rclcpp::Duration::from_seconds(kQStepSeconds), x, p);
   return p;
 }
 
 // 2x2 position block for axle points anchored at state indices (a, a+1) x (b, b+1).
-Eigen::Matrix2d axleBlock(const BicycleMotionModel::StateMat & p, const int a, const int b)
+Eigen::Matrix2d axleBlock(const CovarianceNumbers & p, const int a, const int b)
 {
   Eigen::Matrix2d block;
   block << p(a, b), p(a, b + 1), p(a + 1, b), p(a + 1, b + 1);
@@ -316,7 +334,7 @@ TEST(ProcessNoiseAxleStructure, PositiveSemiDefinite)
 {
   for (const double yaw : {0.0, 0.7, -1.3}) {
     const auto p = processNoiseFromZero(yaw);
-    Eigen::SelfAdjointEigenSolver<BicycleMotionModel::StateMat> solver(p);
+    Eigen::SelfAdjointEigenSolver<CovarianceNumbers> solver(p);
     ASSERT_EQ(solver.info(), Eigen::Success) << "yaw=" << yaw;
     EXPECT_GE(solver.eigenvalues().minCoeff(), -1e-9) << "yaw=" << yaw;
   }
@@ -358,9 +376,9 @@ TEST(ExportedPoseCovariance, MatchesJacobianPropagation)
 {
   const BicycleMotionModel model = makeEvolvedVehicle();
 
-  BicycleMotionModel::StateVec x;
-  BicycleMotionModel::StateMat p;
-  model.MotionModel<6>::getPredictedState(evolvedTime(), x, p);
+  StateNumbers x;
+  CovarianceNumbers p;
+  predictedNumbers(model, evolvedTime(), x, p);
 
   const double dx = x(BicycleMotionModel::X2) - x(BicycleMotionModel::X1);
   const double dy = x(BicycleMotionModel::Y2) - x(BicycleMotionModel::Y1);
@@ -572,11 +590,9 @@ TEST(OrientationSignBelief, FlipNegationHysteresis)
 // ---------------------------------------------------------------------------------------------
 namespace
 {
-void rawState(
-  const BicycleMotionModel & model, BicycleMotionModel::StateVec & x,
-  BicycleMotionModel::StateMat & p)
+void rawState(const BicycleMotionModel & model, StateNumbers & x, CovarianceNumbers & p)
 {
-  model.MotionModel<6>::getPredictedState(evolvedTime(), x, p);
+  predictedNumbers(model, evolvedTime(), x, p);
 }
 }  // namespace
 
@@ -585,16 +601,16 @@ void rawState(
 TEST(FlipOrientation, SwapsAxlesAndReversesVelocity)
 {
   BicycleMotionModel model = makeEvolvedVehicle();
-  BicycleMotionModel::StateVec x_before;
-  BicycleMotionModel::StateMat p_before;
+  StateNumbers x_before;
+  CovarianceNumbers p_before;
   rawState(model, x_before, p_before);
   const double yaw_before = model.getYawState();
   const double length_before = model.getLength();
 
   EXPECT_TRUE(model.flipOrientation());
 
-  BicycleMotionModel::StateVec x_after;
-  BicycleMotionModel::StateMat p_after;
+  StateNumbers x_after;
+  CovarianceNumbers p_after;
   rawState(model, x_after, p_after);
 
   const double yaw_jump = autoware_utils_math::normalize_radian(model.getYawState() - yaw_before);
@@ -628,15 +644,15 @@ TEST(FlipOrientation, SwapsAxlesAndReversesVelocity)
 TEST(FlipOrientation, DoubleFlipRestoresState)
 {
   BicycleMotionModel model = makeEvolvedVehicle();
-  BicycleMotionModel::StateVec x_before;
-  BicycleMotionModel::StateMat p_before;
+  StateNumbers x_before;
+  CovarianceNumbers p_before;
   rawState(model, x_before, p_before);
 
   EXPECT_TRUE(model.flipOrientation());
   EXPECT_TRUE(model.flipOrientation());
 
-  BicycleMotionModel::StateVec x_after;
-  BicycleMotionModel::StateMat p_after;
+  StateNumbers x_after;
+  CovarianceNumbers p_after;
   rawState(model, x_after, p_after);
   EXPECT_TRUE(x_after.isApprox(x_before, 1e-15));
   EXPECT_TRUE(p_after.isApprox(p_before, 1e-15));

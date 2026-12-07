@@ -16,8 +16,6 @@
 
 #include "autoware/multi_object_tracker/tracker/motion_model/ctrv_motion_model.hpp"
 
-#include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <autoware_utils_geometry/msg/covariance.hpp>
 #include <autoware_utils_math/normalization.hpp>
 #include <autoware_utils_math/unit_conversion.hpp>
@@ -61,16 +59,15 @@ bool CTRVMotionModel::initialize(
   const double & wz, const double & wz_cov)
 {
   // initialize state vector X
-  StateVec X;
-  X << x, y, yaw, vel, wz;
+  const auto X = typed::from_values<StateVec>(x, y, yaw, vel, wz);
 
   // initialize covariance matrix P
-  StateMat P = StateMat::Zero();
-  P(IDX::X, IDX::X) = pose_cov[XYZRPY_COV_IDX::X_X];
-  P(IDX::Y, IDX::Y) = pose_cov[XYZRPY_COV_IDX::Y_Y];
-  P(IDX::YAW, IDX::YAW) = pose_cov[XYZRPY_COV_IDX::YAW_YAW];
-  P(IDX::VEL, IDX::VEL) = vel_cov;
-  P(IDX::WZ, IDX::WZ) = wz_cov;
+  StateMat P{};
+  typed::set<IDX::X, IDX::X>(P, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<IDX::Y, IDX::Y>(P, pose_cov[XYZRPY_COV_IDX::Y_Y]);
+  typed::set<IDX::YAW, IDX::YAW>(P, pose_cov[XYZRPY_COV_IDX::YAW_YAW]);
+  typed::set<IDX::VEL, IDX::VEL>(P, vel_cov);
+  typed::set<IDX::WZ, IDX::WZ>(P, wz_cov);
 
   return MotionModel::initialize(time, X, P);
 }
@@ -82,21 +79,20 @@ bool CTRVMotionModel::updateStatePose(
   if (!checkInitialized()) return false;
 
   // update state, without velocity
-  constexpr int DIM_Y = 2;
+  using Output = typed::Vector<typed::Length, typed::Length>;
 
   // update state
-  Eigen::Matrix<double, DIM_Y, 1> Y;
-  Y << x, y;
+  const auto Y = typed::from_values<Output>(x, y);
 
-  Eigen::Matrix<double, DIM_Y, DIM> C = Eigen::Matrix<double, DIM_Y, DIM>::Zero();
-  C(0, IDX::X) = 1.0;
-  C(1, IDX::Y) = 1.0;
+  MeasModelMat<Output> C{};
+  typed::set<0, IDX::X>(C, 1.0);
+  typed::set<1, IDX::Y>(C, 1.0);
 
-  Eigen::Matrix<double, DIM_Y, DIM_Y> R = Eigen::Matrix<double, DIM_Y, DIM_Y>::Zero();
-  R(0, 0) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(0, 1) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(1, 0) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(1, 1) = pose_cov[XYZRPY_COV_IDX::Y_Y];
+  MeasMat<Output> R{};
+  typed::set<0, 0>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<0, 1>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<1, 0>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<1, 1>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
 
   return ekf_.update(Y, C, R);
 }
@@ -108,7 +104,7 @@ bool CTRVMotionModel::updateStatePoseHead(
   if (!checkInitialized()) return false;
 
   // update state, without velocity
-  constexpr int DIM_Y = 3;
+  using Output = typed::Vector<typed::Length, typed::Length, typed::Angle>;
 
   // fix yaw
   double estimated_yaw = getStateElement(IDX::YAW);
@@ -123,24 +119,23 @@ bool CTRVMotionModel::updateStatePoseHead(
   }
 
   // update state
-  Eigen::Matrix<double, DIM_Y, 1> Y;
-  Y << x, y, fixed_yaw;
+  const auto Y = typed::from_values<Output>(x, y, fixed_yaw);
 
-  Eigen::Matrix<double, DIM_Y, DIM> C = Eigen::Matrix<double, DIM_Y, DIM>::Zero();
-  C(0, IDX::X) = 1.0;
-  C(1, IDX::Y) = 1.0;
-  C(2, IDX::YAW) = 1.0;
+  MeasModelMat<Output> C{};
+  typed::set<0, IDX::X>(C, 1.0);
+  typed::set<1, IDX::Y>(C, 1.0);
+  typed::set<2, IDX::YAW>(C, 1.0);
 
-  Eigen::Matrix<double, DIM_Y, DIM_Y> R = Eigen::Matrix<double, DIM_Y, DIM_Y>::Zero();
-  R(0, 0) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(0, 1) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(1, 0) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(1, 1) = pose_cov[XYZRPY_COV_IDX::Y_Y];
-  R(0, 2) = pose_cov[XYZRPY_COV_IDX::X_YAW];
-  R(1, 2) = pose_cov[XYZRPY_COV_IDX::Y_YAW];
-  R(2, 0) = pose_cov[XYZRPY_COV_IDX::YAW_X];
-  R(2, 1) = pose_cov[XYZRPY_COV_IDX::YAW_Y];
-  R(2, 2) = pose_cov[XYZRPY_COV_IDX::YAW_YAW];
+  MeasMat<Output> R{};
+  typed::set<0, 0>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<0, 1>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<1, 0>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<1, 1>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
+  typed::set<0, 2>(R, pose_cov[XYZRPY_COV_IDX::X_YAW]);
+  typed::set<1, 2>(R, pose_cov[XYZRPY_COV_IDX::Y_YAW]);
+  typed::set<2, 0>(R, pose_cov[XYZRPY_COV_IDX::YAW_X]);
+  typed::set<2, 1>(R, pose_cov[XYZRPY_COV_IDX::YAW_Y]);
+  typed::set<2, 2>(R, pose_cov[XYZRPY_COV_IDX::YAW_YAW]);
 
   return ekf_.update(Y, C, R);
 }
@@ -153,7 +148,7 @@ bool CTRVMotionModel::updateStatePoseHeadVel(
   if (!checkInitialized()) return false;
 
   // update state, with velocity
-  constexpr int DIM_Y = 4;
+  using Output = typed::Vector<typed::Length, typed::Length, typed::Angle, typed::Speed>;
 
   // fix yaw
   double estimated_yaw = getStateElement(IDX::YAW);
@@ -168,26 +163,25 @@ bool CTRVMotionModel::updateStatePoseHeadVel(
   }
 
   // update state
-  Eigen::Matrix<double, DIM_Y, 1> Y;
-  Y << x, y, fixed_yaw, vel;
+  const auto Y = typed::from_values<Output>(x, y, fixed_yaw, vel);
 
-  Eigen::Matrix<double, DIM_Y, DIM> C = Eigen::Matrix<double, DIM_Y, DIM>::Zero();
-  C(0, IDX::X) = 1.0;
-  C(1, IDX::Y) = 1.0;
-  C(2, IDX::YAW) = 1.0;
-  C(3, IDX::VEL) = 1.0;
+  MeasModelMat<Output> C{};
+  typed::set<0, IDX::X>(C, 1.0);
+  typed::set<1, IDX::Y>(C, 1.0);
+  typed::set<2, IDX::YAW>(C, 1.0);
+  typed::set<3, IDX::VEL>(C, 1.0);
 
-  Eigen::Matrix<double, DIM_Y, DIM_Y> R = Eigen::Matrix<double, DIM_Y, DIM_Y>::Zero();
-  R(0, 0) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(0, 1) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(1, 0) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(1, 1) = pose_cov[XYZRPY_COV_IDX::Y_Y];
-  R(0, 2) = pose_cov[XYZRPY_COV_IDX::X_YAW];
-  R(1, 2) = pose_cov[XYZRPY_COV_IDX::Y_YAW];
-  R(2, 0) = pose_cov[XYZRPY_COV_IDX::YAW_X];
-  R(2, 1) = pose_cov[XYZRPY_COV_IDX::YAW_Y];
-  R(2, 2) = pose_cov[XYZRPY_COV_IDX::YAW_YAW];
-  R(3, 3) = twist_cov[XYZRPY_COV_IDX::X_X];
+  MeasMat<Output> R{};
+  typed::set<0, 0>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<0, 1>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<1, 0>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<1, 1>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
+  typed::set<0, 2>(R, pose_cov[XYZRPY_COV_IDX::X_YAW]);
+  typed::set<1, 2>(R, pose_cov[XYZRPY_COV_IDX::Y_YAW]);
+  typed::set<2, 0>(R, pose_cov[XYZRPY_COV_IDX::YAW_X]);
+  typed::set<2, 1>(R, pose_cov[XYZRPY_COV_IDX::YAW_Y]);
+  typed::set<2, 2>(R, pose_cov[XYZRPY_COV_IDX::YAW_YAW]);
+  typed::set<3, 3>(R, twist_cov[XYZRPY_COV_IDX::X_X]);
 
   return ekf_.update(Y, C, R);
 }
@@ -200,11 +194,11 @@ bool CTRVMotionModel::flipOrientation()
   StateMat P_t;
   ekf_.getX(X_t);
   ekf_.getP(P_t);
-  X_t(IDX::YAW) = autoware_utils_math::normalize_radian(X_t(IDX::YAW) + M_PI);
-  X_t(IDX::VEL) = -X_t(IDX::VEL);
+  typed::set<IDX::YAW>(
+    X_t, autoware_utils_math::normalize_radian(typed::get<IDX::YAW>(X_t) + M_PI));
+  typed::set<IDX::VEL>(X_t, -typed::get<IDX::VEL>(X_t));
   // covariance transform T*P*T^T: negate the VEL cross-covariances
-  P_t.row(IDX::VEL) *= -1.0;
-  P_t.col(IDX::VEL) *= -1.0;
+  typed::negate_axis<IDX::VEL>(P_t);
   ekf_.init(X_t, P_t);
   return true;
 }
@@ -217,21 +211,25 @@ bool CTRVMotionModel::limitStates()
   ekf_.getP(P_t);
 
   // maximum reverse velocity
-  if (X_t(IDX::VEL) < 0 && X_t(IDX::VEL) < motion_params_.max_reverse_vel) {
+  if (typed::get<IDX::VEL>(X_t) < 0 && typed::get<IDX::VEL>(X_t) < motion_params_.max_reverse_vel) {
     // rotate the object orientation by 180 degrees
-    X_t(IDX::VEL) = -X_t(IDX::VEL);
-    X_t(IDX::YAW) = X_t(IDX::YAW) + M_PI;
+    typed::set<IDX::VEL>(X_t, -typed::get<IDX::VEL>(X_t));
+    typed::set<IDX::YAW>(X_t, typed::get<IDX::YAW>(X_t) + M_PI);
   }
   // maximum velocity
-  if (!(-motion_params_.max_vel <= X_t(IDX::VEL) && X_t(IDX::VEL) <= motion_params_.max_vel)) {
-    X_t(IDX::VEL) = X_t(IDX::VEL) < 0 ? -motion_params_.max_vel : motion_params_.max_vel;
+  if (!(-motion_params_.max_vel <= typed::get<IDX::VEL>(X_t) &&
+        typed::get<IDX::VEL>(X_t) <= motion_params_.max_vel)) {
+    typed::set<IDX::VEL>(
+      X_t, typed::get<IDX::VEL>(X_t) < 0 ? -motion_params_.max_vel : motion_params_.max_vel);
   }
   // maximum yaw rate
-  if (!(-motion_params_.max_wz <= X_t(IDX::WZ) && X_t(IDX::WZ) <= motion_params_.max_wz)) {
-    X_t(IDX::WZ) = X_t(IDX::WZ) < 0 ? -motion_params_.max_wz : motion_params_.max_wz;
+  if (!(-motion_params_.max_wz <= typed::get<IDX::WZ>(X_t) &&
+        typed::get<IDX::WZ>(X_t) <= motion_params_.max_wz)) {
+    typed::set<IDX::WZ>(
+      X_t, typed::get<IDX::WZ>(X_t) < 0 ? -motion_params_.max_wz : motion_params_.max_wz);
   }
   // normalize yaw
-  X_t(IDX::YAW) = autoware_utils_math::normalize_radian(X_t(IDX::YAW));
+  typed::set<IDX::YAW>(X_t, autoware_utils_math::normalize_radian(typed::get<IDX::YAW>(X_t)));
 
   // overwrite state
   ekf_.init(X_t, P_t);
@@ -248,8 +246,8 @@ bool CTRVMotionModel::adjustPosition(const double & x, const double & y)
   StateMat P_t;
   ekf_.getX(X_t);
   ekf_.getP(P_t);
-  X_t(IDX::X) += x;
-  X_t(IDX::Y) += y;
+  typed::set<IDX::X>(X_t, typed::get<IDX::X>(X_t) + x);
+  typed::set<IDX::Y>(X_t, typed::get<IDX::Y>(X_t) + y);
   ekf_.init(X_t, P_t);
 
   return true;
@@ -280,25 +278,30 @@ bool CTRVMotionModel::predictStateStep(const double dt, KalmanFilter & ekf) cons
   StateVec X_t;
   ekf.getX(X_t);
 
-  const double cos_yaw = std::cos(X_t(IDX::YAW));
-  const double sin_yaw = std::sin(X_t(IDX::YAW));
-  const double sin_2yaw = std::sin(2.0f * X_t(IDX::YAW));
+  const double cos_yaw = std::cos(typed::get<IDX::YAW>(X_t));
+  const double sin_yaw = std::sin(typed::get<IDX::YAW>(X_t));
+  const double sin_2yaw = std::sin(2.0f * typed::get<IDX::YAW>(X_t));
 
   // Predict state vector X t+1
-  StateVec X_next_t;                                              // predicted state
-  X_next_t(IDX::X) = X_t(IDX::X) + X_t(IDX::VEL) * cos_yaw * dt;  // dx = v * cos(yaw)
-  X_next_t(IDX::Y) = X_t(IDX::Y) + X_t(IDX::VEL) * sin_yaw * dt;  // dy = v * sin(yaw)
-  X_next_t(IDX::YAW) = X_t(IDX::YAW) + (X_t(IDX::WZ)) * dt;       // dyaw = omega
-  X_next_t(IDX::VEL) = X_t(IDX::VEL);
-  X_next_t(IDX::WZ) = X_t(IDX::WZ);
+  StateVec X_next_t;  // predicted state
+  typed::set<IDX::X>(
+    X_next_t,
+    typed::get<IDX::X>(X_t) + typed::get<IDX::VEL>(X_t) * cos_yaw * dt);  // dx = v * cos(yaw)
+  typed::set<IDX::Y>(
+    X_next_t,
+    typed::get<IDX::Y>(X_t) + typed::get<IDX::VEL>(X_t) * sin_yaw * dt);  // dy = v * sin(yaw)
+  typed::set<IDX::YAW>(
+    X_next_t, typed::get<IDX::YAW>(X_t) + (typed::get<IDX::WZ>(X_t)) * dt);  // dyaw = omega
+  typed::set<IDX::VEL>(X_next_t, typed::get<IDX::VEL>(X_t));
+  typed::set<IDX::WZ>(X_next_t, typed::get<IDX::WZ>(X_t));
 
   // State transition matrix A
-  StateMat A = StateMat::Identity();
-  A(IDX::X, IDX::YAW) = -X_t(IDX::VEL) * sin_yaw * dt;
-  A(IDX::X, IDX::VEL) = cos_yaw * dt;
-  A(IDX::Y, IDX::YAW) = X_t(IDX::VEL) * cos_yaw * dt;
-  A(IDX::Y, IDX::VEL) = sin_yaw * dt;
-  A(IDX::YAW, IDX::WZ) = dt;
+  ProcessMat A = typed::identity<ProcessMat>;
+  typed::set<IDX::X, IDX::YAW>(A, -typed::get<IDX::VEL>(X_t) * sin_yaw * dt);
+  typed::set<IDX::X, IDX::VEL>(A, cos_yaw * dt);
+  typed::set<IDX::Y, IDX::YAW>(A, typed::get<IDX::VEL>(X_t) * cos_yaw * dt);
+  typed::set<IDX::Y, IDX::VEL>(A, sin_yaw * dt);
+  typed::set<IDX::YAW, IDX::WZ>(A, dt);
 
   // Process noise covariance Q
   const double dt2 = dt * dt;
@@ -307,16 +310,16 @@ bool CTRVMotionModel::predictStateStep(const double dt, KalmanFilter & ekf) cons
   const double q_cov_yaw = motion_params_.q_cov_yaw * dt2;
   const double q_cov_vel = motion_params_.q_cov_vel * dt2;
   const double q_cov_wz = motion_params_.q_cov_wz * dt2;
-  StateMat Q = StateMat::Zero();
+  StateMat Q{};
   // Rotate the covariance matrix according to the vehicle yaw
   // because q_cov_x and y are in the vehicle coordinate system.
-  Q(IDX::X, IDX::X) = (q_cov_x * cos_yaw * cos_yaw + q_cov_y * sin_yaw * sin_yaw);
-  Q(IDX::X, IDX::Y) = (0.5f * (q_cov_x - q_cov_y) * sin_2yaw);
-  Q(IDX::Y, IDX::Y) = (q_cov_x * sin_yaw * sin_yaw + q_cov_y * cos_yaw * cos_yaw);
-  Q(IDX::Y, IDX::X) = Q(IDX::X, IDX::Y);
-  Q(IDX::YAW, IDX::YAW) = q_cov_yaw;
-  Q(IDX::VEL, IDX::VEL) = q_cov_vel;
-  Q(IDX::WZ, IDX::WZ) = q_cov_wz;
+  typed::set<IDX::X, IDX::X>(Q, (q_cov_x * cos_yaw * cos_yaw + q_cov_y * sin_yaw * sin_yaw));
+  typed::set<IDX::X, IDX::Y>(Q, (0.5f * (q_cov_x - q_cov_y) * sin_2yaw));
+  typed::set<IDX::Y, IDX::Y>(Q, (q_cov_x * sin_yaw * sin_yaw + q_cov_y * cos_yaw * cos_yaw));
+  typed::set<IDX::Y, IDX::X>(Q, typed::get<IDX::X, IDX::Y>(Q));
+  typed::set<IDX::YAW, IDX::YAW>(Q, q_cov_yaw);
+  typed::set<IDX::VEL, IDX::VEL>(Q, q_cov_vel);
+  typed::set<IDX::WZ, IDX::WZ>(Q, q_cov_wz);
 
   // control-input model B and control-input u are not used
   // Eigen::MatrixXd B = Eigen::MatrixXd::Zero(DIM, DIM);
@@ -338,35 +341,35 @@ bool CTRVMotionModel::getPredictedState(
   }
 
   // set position
-  pose.position.x = X(IDX::X);
-  pose.position.y = X(IDX::Y);
+  pose.position.x = typed::get<IDX::X>(X);
+  pose.position.y = typed::get<IDX::Y>(X);
   pose.position.z = z_;
 
   // set orientation
   tf2::Quaternion quaternion;
-  quaternion.setRPY(0.0, 0.0, X(IDX::YAW));
+  quaternion.setRPY(0.0, 0.0, typed::get<IDX::YAW>(X));
   pose.orientation.x = quaternion.x();
   pose.orientation.y = quaternion.y();
   pose.orientation.z = quaternion.z();
   pose.orientation.w = quaternion.w();
 
   // set twist
-  twist.linear.x = X(IDX::VEL);
+  twist.linear.x = typed::get<IDX::VEL>(X);
   twist.linear.y = 0.0;
   twist.linear.z = 0.0;
   twist.angular.x = 0.0;
   twist.angular.y = 0.0;
-  twist.angular.z = X(IDX::WZ);
+  twist.angular.z = typed::get<IDX::WZ>(X);
 
   // set pose covariance
   constexpr double zz_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
   constexpr double rr_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
   constexpr double pp_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
-  pose_cov[XYZRPY_COV_IDX::X_X] = P(IDX::X, IDX::X);
-  pose_cov[XYZRPY_COV_IDX::X_Y] = P(IDX::X, IDX::Y);
-  pose_cov[XYZRPY_COV_IDX::Y_X] = P(IDX::Y, IDX::X);
-  pose_cov[XYZRPY_COV_IDX::Y_Y] = P(IDX::Y, IDX::Y);
-  pose_cov[XYZRPY_COV_IDX::YAW_YAW] = P(IDX::YAW, IDX::YAW);
+  pose_cov[XYZRPY_COV_IDX::X_X] = typed::get<IDX::X, IDX::X>(P);
+  pose_cov[XYZRPY_COV_IDX::X_Y] = typed::get<IDX::X, IDX::Y>(P);
+  pose_cov[XYZRPY_COV_IDX::Y_X] = typed::get<IDX::Y, IDX::X>(P);
+  pose_cov[XYZRPY_COV_IDX::Y_Y] = typed::get<IDX::Y, IDX::Y>(P);
+  pose_cov[XYZRPY_COV_IDX::YAW_YAW] = typed::get<IDX::YAW, IDX::YAW>(P);
   pose_cov[XYZRPY_COV_IDX::Z_Z] = zz_cov;
   pose_cov[XYZRPY_COV_IDX::ROLL_ROLL] = rr_cov;
   pose_cov[XYZRPY_COV_IDX::PITCH_PITCH] = pp_cov;
@@ -376,15 +379,15 @@ bool CTRVMotionModel::getPredictedState(
   constexpr double vz_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
   constexpr double wx_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
   constexpr double wy_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
-  twist_cov[XYZRPY_COV_IDX::X_X] = P(IDX::VEL, IDX::VEL);
+  twist_cov[XYZRPY_COV_IDX::X_X] = typed::get<IDX::VEL, IDX::VEL>(P);
   twist_cov[XYZRPY_COV_IDX::X_Y] = 0.0;
-  twist_cov[XYZRPY_COV_IDX::X_YAW] = P(IDX::VEL, IDX::WZ);
+  twist_cov[XYZRPY_COV_IDX::X_YAW] = typed::get<IDX::VEL, IDX::WZ>(P);
   twist_cov[XYZRPY_COV_IDX::Y_X] = 0.0;
   twist_cov[XYZRPY_COV_IDX::Y_Y] = vy_cov;
   twist_cov[XYZRPY_COV_IDX::Y_YAW] = 0.0;
-  twist_cov[XYZRPY_COV_IDX::YAW_X] = P(IDX::WZ, IDX::VEL);
+  twist_cov[XYZRPY_COV_IDX::YAW_X] = typed::get<IDX::WZ, IDX::VEL>(P);
   twist_cov[XYZRPY_COV_IDX::YAW_Y] = 0.0;
-  twist_cov[XYZRPY_COV_IDX::YAW_YAW] = P(IDX::WZ, IDX::WZ);
+  twist_cov[XYZRPY_COV_IDX::YAW_YAW] = typed::get<IDX::WZ, IDX::WZ>(P);
   twist_cov[XYZRPY_COV_IDX::Z_Z] = vz_cov;
   twist_cov[XYZRPY_COV_IDX::ROLL_ROLL] = wx_cov;
   twist_cov[XYZRPY_COV_IDX::PITCH_PITCH] = wy_cov;

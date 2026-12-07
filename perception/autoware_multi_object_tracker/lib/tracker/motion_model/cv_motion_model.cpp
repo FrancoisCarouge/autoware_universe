@@ -16,8 +16,6 @@
 
 #include "autoware/multi_object_tracker/tracker/motion_model/cv_motion_model.hpp"
 
-#include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <autoware_utils_geometry/msg/covariance.hpp>
 #include <tf2/utils.hpp>
 
@@ -60,15 +58,14 @@ bool CVMotionModel::initialize(
   const std::array<double, 36> & twist_cov)
 {
   // initialize state vector X
-  StateVec X;
-  X << x, y, vx, vy;
+  const auto X = typed::from_values<StateVec>(x, y, vx, vy);
 
   // initialize covariance matrix P
-  StateMat P = StateMat::Zero();
-  P(IDX::X, IDX::X) = pose_cov[XYZRPY_COV_IDX::X_X];
-  P(IDX::Y, IDX::Y) = pose_cov[XYZRPY_COV_IDX::Y_Y];
-  P(IDX::VX, IDX::VX) = twist_cov[XYZRPY_COV_IDX::X_X];
-  P(IDX::VY, IDX::VY) = twist_cov[XYZRPY_COV_IDX::Y_Y];
+  StateMat P{};
+  typed::set<IDX::X, IDX::X>(P, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<IDX::Y, IDX::Y>(P, pose_cov[XYZRPY_COV_IDX::Y_Y]);
+  typed::set<IDX::VX, IDX::VX>(P, twist_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<IDX::VY, IDX::VY>(P, twist_cov[XYZRPY_COV_IDX::Y_Y]);
 
   return MotionModel::initialize(time, X, P);
 }
@@ -80,21 +77,20 @@ bool CVMotionModel::updateStatePose(
   if (!checkInitialized()) return false;
 
   // update state, without velocity
-  constexpr int DIM_Y = 2;
+  using Output = typed::Vector<typed::Length, typed::Length>;
 
   // update state
-  Eigen::Matrix<double, DIM_Y, 1> Y;
-  Y << x, y;
+  const auto Y = typed::from_values<Output>(x, y);
 
-  Eigen::Matrix<double, DIM_Y, DIM> C = Eigen::Matrix<double, DIM_Y, DIM>::Zero();
-  C(0, IDX::X) = 1.0;
-  C(1, IDX::Y) = 1.0;
+  MeasModelMat<Output> C{};
+  typed::set<0, IDX::X>(C, 1.0);
+  typed::set<1, IDX::Y>(C, 1.0);
 
-  Eigen::Matrix<double, DIM_Y, DIM_Y> R = Eigen::Matrix<double, DIM_Y, DIM_Y>::Zero();
-  R(0, 0) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(0, 1) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(1, 0) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(1, 1) = pose_cov[XYZRPY_COV_IDX::Y_Y];
+  MeasMat<Output> R{};
+  typed::set<0, 0>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<0, 1>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<1, 0>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<1, 1>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
 
   return ekf_.update(Y, C, R);
 }
@@ -107,27 +103,26 @@ bool CVMotionModel::updateStatePoseVel(
   if (!checkInitialized()) return false;
 
   // update state with velocity
-  constexpr int DIM_Y = 4;
+  using Output = typed::Vector<typed::Length, typed::Length, typed::Speed, typed::Speed>;
 
   // update state
-  Eigen::Matrix<double, DIM_Y, 1> Y;
-  Y << x, y, vx, vy;
+  const auto Y = typed::from_values<Output>(x, y, vx, vy);
 
-  Eigen::Matrix<double, DIM_Y, DIM> C = Eigen::Matrix<double, DIM_Y, DIM>::Zero();
-  C(0, IDX::X) = 1.0;
-  C(1, IDX::Y) = 1.0;
-  C(2, IDX::VX) = 1.0;
-  C(3, IDX::VY) = 1.0;
+  MeasModelMat<Output> C{};
+  typed::set<0, IDX::X>(C, 1.0);
+  typed::set<1, IDX::Y>(C, 1.0);
+  typed::set<2, IDX::VX>(C, 1.0);
+  typed::set<3, IDX::VY>(C, 1.0);
 
-  Eigen::Matrix<double, DIM_Y, DIM_Y> R = Eigen::Matrix<double, DIM_Y, DIM_Y>::Zero();
-  R(0, 0) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(0, 1) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(1, 0) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(1, 1) = pose_cov[XYZRPY_COV_IDX::Y_Y];
-  R(2, 2) = twist_cov[XYZRPY_COV_IDX::X_X];
-  R(2, 3) = twist_cov[XYZRPY_COV_IDX::X_Y];
-  R(3, 2) = twist_cov[XYZRPY_COV_IDX::Y_X];
-  R(3, 3) = twist_cov[XYZRPY_COV_IDX::Y_Y];
+  MeasMat<Output> R{};
+  typed::set<0, 0>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<0, 1>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<1, 0>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<1, 1>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
+  typed::set<2, 2>(R, twist_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<2, 3>(R, twist_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<3, 2>(R, twist_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<3, 3>(R, twist_cov[XYZRPY_COV_IDX::Y_Y]);
 
   return ekf_.update(Y, C, R);
 }
@@ -138,11 +133,15 @@ bool CVMotionModel::limitStates()
   StateMat P_t;
   ekf_.getX(X_t);
   ekf_.getP(P_t);
-  if (!(-motion_params_.max_vx <= X_t(IDX::VX) && X_t(IDX::VX) <= motion_params_.max_vx)) {
-    X_t(IDX::VX) = X_t(IDX::VX) < 0 ? -motion_params_.max_vx : motion_params_.max_vx;
+  if (!(-motion_params_.max_vx <= typed::get<IDX::VX>(X_t) &&
+        typed::get<IDX::VX>(X_t) <= motion_params_.max_vx)) {
+    typed::set<IDX::VX>(
+      X_t, typed::get<IDX::VX>(X_t) < 0 ? -motion_params_.max_vx : motion_params_.max_vx);
   }
-  if (!(-motion_params_.max_vy <= X_t(IDX::VY) && X_t(IDX::VY) <= motion_params_.max_vy)) {
-    X_t(IDX::VY) = X_t(IDX::VY) < 0 ? -motion_params_.max_vy : motion_params_.max_vy;
+  if (!(-motion_params_.max_vy <= typed::get<IDX::VY>(X_t) &&
+        typed::get<IDX::VY>(X_t) <= motion_params_.max_vy)) {
+    typed::set<IDX::VY>(
+      X_t, typed::get<IDX::VY>(X_t) < 0 ? -motion_params_.max_vy : motion_params_.max_vy);
   }
   ekf_.init(X_t, P_t);
 
@@ -159,8 +158,8 @@ bool CVMotionModel::adjustPosition(const double & x, const double & y)
   StateMat P_t;
   ekf_.getX(X_t);
   ekf_.getP(P_t);
-  X_t(IDX::X) += x;
-  X_t(IDX::Y) += y;
+  typed::set<IDX::X>(X_t, typed::get<IDX::X>(X_t) + x);
+  typed::set<IDX::Y>(X_t, typed::get<IDX::Y>(X_t) + y);
   ekf_.init(X_t, P_t);
 
   return true;
@@ -191,24 +190,24 @@ bool CVMotionModel::predictStateStep(const double dt, KalmanFilter & ekf) const
 
   // Predict state vector X t+1
   StateVec X_next_t;  // predicted state
-  X_next_t(IDX::X) = X_t(IDX::X) + X_t(IDX::VX) * dt;
-  X_next_t(IDX::Y) = X_t(IDX::Y) + X_t(IDX::VY) * dt;
-  X_next_t(IDX::VX) = X_t(IDX::VX);
-  X_next_t(IDX::VY) = X_t(IDX::VY);
+  typed::set<IDX::X>(X_next_t, typed::get<IDX::X>(X_t) + typed::get<IDX::VX>(X_t) * dt);
+  typed::set<IDX::Y>(X_next_t, typed::get<IDX::Y>(X_t) + typed::get<IDX::VY>(X_t) * dt);
+  typed::set<IDX::VX>(X_next_t, typed::get<IDX::VX>(X_t));
+  typed::set<IDX::VY>(X_next_t, typed::get<IDX::VY>(X_t));
 
   // State transition matrix A
-  StateMat A = StateMat::Identity();
-  A(IDX::X, IDX::VX) = dt;
-  A(IDX::Y, IDX::VY) = dt;
+  ProcessMat A = typed::identity<ProcessMat>;
+  typed::set<IDX::X, IDX::VX>(A, dt);
+  typed::set<IDX::Y, IDX::VY>(A, dt);
 
   // Process noise covariance Q
-  StateMat Q = StateMat::Zero();
-  Q(IDX::X, IDX::X) = motion_params_.q_cov_x * dt * dt;
-  Q(IDX::X, IDX::Y) = 0.0;
-  Q(IDX::Y, IDX::Y) = motion_params_.q_cov_y * dt * dt;
-  Q(IDX::Y, IDX::X) = 0.0;
-  Q(IDX::VX, IDX::VX) = motion_params_.q_cov_vx * dt * dt;
-  Q(IDX::VY, IDX::VY) = motion_params_.q_cov_vy * dt * dt;
+  StateMat Q{};
+  typed::set<IDX::X, IDX::X>(Q, motion_params_.q_cov_x * dt * dt);
+  typed::set<IDX::X, IDX::Y>(Q, 0.0);
+  typed::set<IDX::Y, IDX::Y>(Q, motion_params_.q_cov_y * dt * dt);
+  typed::set<IDX::Y, IDX::X>(Q, 0.0);
+  typed::set<IDX::VX, IDX::VX>(Q, motion_params_.q_cov_vx * dt * dt);
+  typed::set<IDX::VY, IDX::VY>(Q, motion_params_.q_cov_vy * dt * dt);
 
   // control-input model B and control-input u are not used
   // Eigen::MatrixXd B = Eigen::MatrixXd::Zero(DIM, DIM);
@@ -230,8 +229,8 @@ bool CVMotionModel::getPredictedState(
   }
 
   // set position
-  pose.position.x = X(IDX::X);
-  pose.position.y = X(IDX::Y);
+  pose.position.x = typed::get<IDX::X>(X);
+  pose.position.y = typed::get<IDX::Y>(X);
   pose.position.z = z_;
   pose.orientation = orientation_;
 
@@ -239,8 +238,10 @@ bool CVMotionModel::getPredictedState(
   const double yaw = tf2::getYaw(orientation_);
 
   // set twist
-  twist.linear.x = X(IDX::VX) * std::cos(-yaw) - X(IDX::VY) * std::sin(-yaw);
-  twist.linear.y = X(IDX::VX) * std::sin(-yaw) + X(IDX::VY) * std::cos(-yaw);
+  twist.linear.x =
+    typed::get<IDX::VX>(X) * std::cos(-yaw) - typed::get<IDX::VY>(X) * std::sin(-yaw);
+  twist.linear.y =
+    typed::get<IDX::VX>(X) * std::sin(-yaw) + typed::get<IDX::VY>(X) * std::cos(-yaw);
   twist.linear.z = 0.0;
   twist.angular.x = 0.0;
   twist.angular.y = 0.0;
@@ -251,10 +252,10 @@ bool CVMotionModel::getPredictedState(
   constexpr double rr_cov = 0.1 * 0.1;   // TODO(yukkysaito) Currently tentative
   constexpr double pp_cov = 0.1 * 0.1;   // TODO(yukkysaito) Currently tentative
   constexpr double yaw_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
-  pose_cov[XYZRPY_COV_IDX::X_X] = P(IDX::X, IDX::X);
-  pose_cov[XYZRPY_COV_IDX::X_Y] = P(IDX::X, IDX::Y);
-  pose_cov[XYZRPY_COV_IDX::Y_X] = P(IDX::Y, IDX::X);
-  pose_cov[XYZRPY_COV_IDX::Y_Y] = P(IDX::Y, IDX::Y);
+  pose_cov[XYZRPY_COV_IDX::X_X] = typed::get<IDX::X, IDX::X>(P);
+  pose_cov[XYZRPY_COV_IDX::X_Y] = typed::get<IDX::X, IDX::Y>(P);
+  pose_cov[XYZRPY_COV_IDX::Y_X] = typed::get<IDX::Y, IDX::X>(P);
+  pose_cov[XYZRPY_COV_IDX::Y_Y] = typed::get<IDX::Y, IDX::Y>(P);
   pose_cov[XYZRPY_COV_IDX::Z_Z] = zz_cov;
   pose_cov[XYZRPY_COV_IDX::ROLL_ROLL] = rr_cov;
   pose_cov[XYZRPY_COV_IDX::PITCH_PITCH] = pp_cov;
@@ -265,18 +266,20 @@ bool CVMotionModel::getPredictedState(
   constexpr double wx_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
   constexpr double wy_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
   constexpr double wz_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
-  // rotate covariance matrix
-  Eigen::Matrix2d twist_cov_rotate;
-  twist_cov_rotate(0, 0) = P(IDX::VX, IDX::VX);
-  twist_cov_rotate(0, 1) = P(IDX::VX, IDX::VY);
-  twist_cov_rotate(1, 0) = P(IDX::VY, IDX::VX);
-  twist_cov_rotate(1, 1) = P(IDX::VY, IDX::VY);
-  Eigen::Matrix2d R_yaw = Eigen::Rotation2Dd(-yaw).toRotationMatrix();
-  Eigen::Matrix2d twist_cov_rotated = R_yaw * twist_cov_rotate * R_yaw.transpose();
-  twist_cov[XYZRPY_COV_IDX::X_X] = twist_cov_rotated(0, 0);
-  twist_cov[XYZRPY_COV_IDX::X_Y] = twist_cov_rotated(0, 1);
-  twist_cov[XYZRPY_COV_IDX::Y_X] = twist_cov_rotated(1, 0);
-  twist_cov[XYZRPY_COV_IDX::Y_Y] = twist_cov_rotated(1, 1);
+  // rotate covariance matrix: the velocity block of P through the rotation by -yaw
+  using Twist = typed::Vector<typed::Speed, typed::Speed>;
+  const double cos_yaw = std::cos(-yaw);
+  const double sin_yaw = std::sin(-yaw);
+  typed::Jacobian<Twist, StateVec> R_yaw{};
+  typed::set<0, IDX::VX>(R_yaw, cos_yaw);
+  typed::set<0, IDX::VY>(R_yaw, -sin_yaw);
+  typed::set<1, IDX::VX>(R_yaw, sin_yaw);
+  typed::set<1, IDX::VY>(R_yaw, cos_yaw);
+  const auto twist_cov_rotated = R_yaw * P * typed::transposed(R_yaw);
+  twist_cov[XYZRPY_COV_IDX::X_X] = typed::get<0, 0>(twist_cov_rotated);
+  twist_cov[XYZRPY_COV_IDX::X_Y] = typed::get<0, 1>(twist_cov_rotated);
+  twist_cov[XYZRPY_COV_IDX::Y_X] = typed::get<1, 0>(twist_cov_rotated);
+  twist_cov[XYZRPY_COV_IDX::Y_Y] = typed::get<1, 1>(twist_cov_rotated);
   twist_cov[XYZRPY_COV_IDX::Z_Z] = vz_cov;
   twist_cov[XYZRPY_COV_IDX::ROLL_ROLL] = wx_cov;
   twist_cov[XYZRPY_COV_IDX::PITCH_PITCH] = wy_cov;

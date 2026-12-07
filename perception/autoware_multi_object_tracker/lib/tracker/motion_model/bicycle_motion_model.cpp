@@ -16,8 +16,6 @@
 
 #include "autoware/multi_object_tracker/tracker/motion_model/bicycle_motion_model.hpp"
 
-#include <Eigen/Core>
-#include <Eigen/Geometry>
 #include <autoware_utils_geometry/msg/covariance.hpp>
 #include <autoware_utils_math/normalization.hpp>
 #include <autoware_utils_math/unit_conversion.hpp>
@@ -93,22 +91,21 @@ bool BicycleMotionModel::initialize(
   const double y2 = y + lf * std::sin(yaw);
 
   // initialize state vector X
-  StateVec X;
-  X << x1, y1, x2, y2, vel_long, vel_lat * motion_params_.wheel_pos_ratio;
+  const auto X = typed::from_values<StateVec>(
+    x1, y1, x2, y2, vel_long, vel_lat * motion_params_.wheel_pos_ratio);
 
   // initialize covariance matrix P
-  StateMat P;
-  P.setZero();
-  P(IDX::X1, IDX::X1) = pose_cov[XYZRPY_COV_IDX::X_X];
-  P(IDX::X1, IDX::Y1) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  P(IDX::Y1, IDX::X1) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  P(IDX::Y1, IDX::Y1) = pose_cov[XYZRPY_COV_IDX::Y_Y];
-  P(IDX::X2, IDX::X2) = pose_cov[XYZRPY_COV_IDX::X_X];
-  P(IDX::X2, IDX::Y2) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  P(IDX::Y2, IDX::X2) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  P(IDX::Y2, IDX::Y2) = pose_cov[XYZRPY_COV_IDX::Y_Y];
-  P(IDX::U, IDX::U) = vel_long_cov;
-  P(IDX::V, IDX::V) = vel_lat_cov * motion_params_.wheel_pos_ratio_sq;
+  StateMat P{};
+  typed::set<IDX::X1, IDX::X1>(P, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<IDX::X1, IDX::Y1>(P, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<IDX::Y1, IDX::X1>(P, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<IDX::Y1, IDX::Y1>(P, pose_cov[XYZRPY_COV_IDX::Y_Y]);
+  typed::set<IDX::X2, IDX::X2>(P, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<IDX::X2, IDX::Y2>(P, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<IDX::Y2, IDX::X2>(P, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<IDX::Y2, IDX::Y2>(P, pose_cov[XYZRPY_COV_IDX::Y_Y]);
+  typed::set<IDX::U, IDX::U>(P, vel_long_cov);
+  typed::set<IDX::V, IDX::V>(P, vel_lat_cov * motion_params_.wheel_pos_ratio_sq);
 
   return MotionModel::initialize(time, X, P);
 }
@@ -157,25 +154,24 @@ bool BicycleMotionModel::updateStatePoseHead(
   const double y2 = y + lf * sin_yaw;
 
   // update state
-  constexpr int DIM_Y = 4;
-  Eigen::Matrix<double, DIM_Y, 1> Y;
-  Y << x1, y1, x2, y2;
+  using Output = typed::Vector<typed::Length, typed::Length, typed::Length, typed::Length>;
+  const auto Y = typed::from_values<Output>(x1, y1, x2, y2);
 
-  Eigen::Matrix<double, DIM_Y, DIM> C = Eigen::Matrix<double, DIM_Y, DIM>::Zero();
-  C(0, IDX::X1) = 1.0;
-  C(1, IDX::Y1) = 1.0;
-  C(2, IDX::X2) = 1.0;
-  C(3, IDX::Y2) = 1.0;
+  MeasModelMat<Output> C{};
+  typed::set<0, IDX::X1>(C, 1.0);
+  typed::set<1, IDX::Y1>(C, 1.0);
+  typed::set<2, IDX::X2>(C, 1.0);
+  typed::set<3, IDX::Y2>(C, 1.0);
 
-  Eigen::Matrix<double, DIM_Y, DIM_Y> R = Eigen::Matrix<double, DIM_Y, DIM_Y>::Zero();
-  R(0, 0) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(0, 1) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(1, 0) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(1, 1) = pose_cov[XYZRPY_COV_IDX::Y_Y];
-  R(2, 2) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(2, 3) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(3, 2) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(3, 3) = pose_cov[XYZRPY_COV_IDX::Y_Y];
+  MeasMat<Output> R{};
+  typed::set<0, 0>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<0, 1>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<1, 0>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<1, 1>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
+  typed::set<2, 2>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<2, 3>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<3, 2>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<3, 3>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
 
   return ekf_.update(Y, C, R);
 }
@@ -219,29 +215,30 @@ bool BicycleMotionModel::updateStatePoseHeadVel(
   const double y2 = y + lf * sin_yaw;
 
   // update state
-  constexpr int DIM_Y = 6;
-  Eigen::Matrix<double, DIM_Y, 1> Y;
-  Y << x1, y1, x2, y2, vel_long, vel_lat * motion_params_.wheel_pos_ratio;
+  using Output = typed::Vector<
+    typed::Length, typed::Length, typed::Length, typed::Length, typed::Speed, typed::Speed>;
+  const auto Y =
+    typed::from_values<Output>(x1, y1, x2, y2, vel_long, vel_lat * motion_params_.wheel_pos_ratio);
 
-  Eigen::Matrix<double, DIM_Y, DIM> C = Eigen::Matrix<double, DIM_Y, DIM>::Zero();
-  C(0, IDX::X1) = 1.0;
-  C(1, IDX::Y1) = 1.0;
-  C(2, IDX::X2) = 1.0;
-  C(3, IDX::Y2) = 1.0;
-  C(4, IDX::U) = 1.0;
-  C(5, IDX::V) = 1.0;
+  MeasModelMat<Output> C{};
+  typed::set<0, IDX::X1>(C, 1.0);
+  typed::set<1, IDX::Y1>(C, 1.0);
+  typed::set<2, IDX::X2>(C, 1.0);
+  typed::set<3, IDX::Y2>(C, 1.0);
+  typed::set<4, IDX::U>(C, 1.0);
+  typed::set<5, IDX::V>(C, 1.0);
 
-  Eigen::Matrix<double, DIM_Y, DIM_Y> R = Eigen::Matrix<double, DIM_Y, DIM_Y>::Zero();
-  R(0, 0) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(0, 1) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(1, 0) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(1, 1) = pose_cov[XYZRPY_COV_IDX::Y_Y];
-  R(2, 2) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(2, 3) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(3, 2) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(3, 3) = pose_cov[XYZRPY_COV_IDX::Y_Y];
-  R(4, 4) = twist_cov[XYZRPY_COV_IDX::X_X];
-  R(5, 5) = twist_cov[XYZRPY_COV_IDX::Y_Y] * motion_params_.wheel_pos_ratio_sq;
+  MeasMat<Output> R{};
+  typed::set<0, 0>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<0, 1>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<1, 0>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<1, 1>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
+  typed::set<2, 2>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<2, 3>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<3, 2>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<3, 3>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
+  typed::set<4, 4>(R, twist_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<5, 5>(R, twist_cov[XYZRPY_COV_IDX::Y_Y] * motion_params_.wheel_pos_ratio_sq);
 
   return ekf_.update(Y, C, R);
 }
@@ -265,40 +262,39 @@ bool BicycleMotionModel::updateStatePoseWheel(
   // lock row that pins the length to its current value:
   //   row 0,1: face = (1 + gamma) * p_near - gamma * p_far
   //   row 2:   wheelbase = (p2 - p1) . t_hat  ->  current value
-  constexpr int DIM_Y = 3;
-  Eigen::Matrix<double, DIM_Y, 1> Y;
-  Y << x, y, wheel_base;
+  using Output = typed::Vector<typed::Length, typed::Length, typed::Length>;
+  const auto Y = typed::from_values<Output>(x, y, wheel_base);
 
-  Eigen::Matrix<double, DIM_Y, DIM> C = Eigen::Matrix<double, DIM_Y, DIM>::Zero();
+  MeasModelMat<Output> C{};
   if (measure_front) {
     // The front face anchors on p2 = (X2, Y2) with gamma_front
     const double gamma = motion_params_.wheel_gamma_front;
-    C(0, IDX::X1) = -gamma;
-    C(0, IDX::X2) = 1.0 + gamma;
-    C(1, IDX::Y1) = -gamma;
-    C(1, IDX::Y2) = 1.0 + gamma;
+    typed::set<0, IDX::X1>(C, -gamma);
+    typed::set<0, IDX::X2>(C, 1.0 + gamma);
+    typed::set<1, IDX::Y1>(C, -gamma);
+    typed::set<1, IDX::Y2>(C, 1.0 + gamma);
   } else {
     // The rear face anchors on p1 = (X1, Y1) with gamma_rear
     const double gamma = motion_params_.wheel_gamma_rear;
-    C(0, IDX::X1) = 1.0 + gamma;
-    C(0, IDX::X2) = -gamma;
-    C(1, IDX::Y1) = 1.0 + gamma;
-    C(1, IDX::Y2) = -gamma;
+    typed::set<0, IDX::X1>(C, 1.0 + gamma);
+    typed::set<0, IDX::X2>(C, -gamma);
+    typed::set<1, IDX::Y1>(C, 1.0 + gamma);
+    typed::set<1, IDX::Y2>(C, -gamma);
   }
   // wheelbase-lock row: holds the length so a partial cluster cannot stretch the body (which the
   // wheel-base lever would otherwise turn into yaw).
-  C(2, IDX::X1) = -cos_yaw;
-  C(2, IDX::Y1) = -sin_yaw;
-  C(2, IDX::X2) = cos_yaw;
-  C(2, IDX::Y2) = sin_yaw;
+  typed::set<2, IDX::X1>(C, -cos_yaw);
+  typed::set<2, IDX::Y1>(C, -sin_yaw);
+  typed::set<2, IDX::X2>(C, cos_yaw);
+  typed::set<2, IDX::Y2>(C, sin_yaw);
 
-  Eigen::Matrix<double, DIM_Y, DIM_Y> R = Eigen::Matrix<double, DIM_Y, DIM_Y>::Zero();
-  R(0, 0) = pose_cov[XYZRPY_COV_IDX::X_X];
-  R(0, 1) = pose_cov[XYZRPY_COV_IDX::X_Y];
-  R(1, 0) = pose_cov[XYZRPY_COV_IDX::Y_X];
-  R(1, 1) = pose_cov[XYZRPY_COV_IDX::Y_Y];
+  MeasMat<Output> R{};
+  typed::set<0, 0>(R, pose_cov[XYZRPY_COV_IDX::X_X]);
+  typed::set<0, 1>(R, pose_cov[XYZRPY_COV_IDX::X_Y]);
+  typed::set<1, 0>(R, pose_cov[XYZRPY_COV_IDX::Y_X]);
+  typed::set<1, 1>(R, pose_cov[XYZRPY_COV_IDX::Y_Y]);
   constexpr double length_lock_var = 1.0e-4;  // [m^2] ~1 cm std: hold the wheelbase near-constant
-  R(2, 2) = length_lock_var;
+  typed::set<2, 2>(R, length_lock_var);
 
   return ekf_.update(Y, C, R);
 }
@@ -333,32 +329,32 @@ bool BicycleMotionModel::updateStateLength(
 
   if (anchor == LengthUpdateAnchor::FRONT) {
     // Keep front wheel fixed, extend/contract from the rear
-    new_x2 = X_t(IDX::X2);
-    new_y2 = X_t(IDX::Y2);
+    new_x2 = typed::get<IDX::X2>(X_t);
+    new_y2 = typed::get<IDX::Y2>(X_t);
     new_x1 = new_x2 - new_wheelbase * cos_yaw;
     new_y1 = new_y2 - new_wheelbase * sin_yaw;
 
   } else if (anchor == LengthUpdateAnchor::REAR) {
     // Keep rear wheel fixed, extend/contract from the front
-    new_x1 = X_t(IDX::X1);
-    new_y1 = X_t(IDX::Y1);
+    new_x1 = typed::get<IDX::X1>(X_t);
+    new_y1 = typed::get<IDX::Y1>(X_t);
     new_x2 = new_x1 + new_wheelbase * cos_yaw;
     new_y2 = new_y1 + new_wheelbase * sin_yaw;
 
   } else {
     // Default: Keep center fixed, extend/contract equally from both ends
     const double lr_delta = (new_length - current_length) * motion_params_.lr_ratio;
-    new_x1 = X_t(IDX::X1) - lr_delta * cos_yaw;
-    new_y1 = X_t(IDX::Y1) - lr_delta * sin_yaw;
+    new_x1 = typed::get<IDX::X1>(X_t) - lr_delta * cos_yaw;
+    new_y1 = typed::get<IDX::Y1>(X_t) - lr_delta * sin_yaw;
     new_x2 = new_x1 + new_wheelbase * cos_yaw;
     new_y2 = new_y1 + new_wheelbase * sin_yaw;
   }
 
   // Update state with new wheel positions, keeping velocities unchanged
-  X_t(IDX::X1) = new_x1;
-  X_t(IDX::Y1) = new_y1;
-  X_t(IDX::X2) = new_x2;
-  X_t(IDX::Y2) = new_y2;
+  typed::set<IDX::X1>(X_t, new_x1);
+  typed::set<IDX::Y1>(X_t, new_y1);
+  typed::set<IDX::X2>(X_t, new_x2);
+  typed::set<IDX::Y2>(X_t, new_y2);
   // Keep velocities (U, V) unchanged
 
   // Reinitialize with updated state (no covariance change)
@@ -371,34 +367,31 @@ void BicycleMotionModel::flipStateOrientation(StateVec & X, StateMat & P) const
 {
   // rotate the object orientation by 180 degrees
   // replace X1 and Y1 with X2 and Y2
-  const double x_center =
-    (X(IDX::X1) * motion_params_.lf_ratio + X(IDX::X2) * motion_params_.lr_ratio) *
-    motion_params_.wheel_base_ratio_inv;
-  const double y_center =
-    (X(IDX::Y1) * motion_params_.lf_ratio + X(IDX::Y2) * motion_params_.lr_ratio) *
-    motion_params_.wheel_base_ratio_inv;
-  const double x1_rel = X(IDX::X1) - x_center;
-  const double y1_rel = X(IDX::Y1) - y_center;
-  const double x2_rel = X(IDX::X2) - x_center;
-  const double y2_rel = X(IDX::Y2) - y_center;
+  const double x_center = (typed::get<IDX::X1>(X) * motion_params_.lf_ratio +
+                           typed::get<IDX::X2>(X) * motion_params_.lr_ratio) *
+                          motion_params_.wheel_base_ratio_inv;
+  const double y_center = (typed::get<IDX::Y1>(X) * motion_params_.lf_ratio +
+                           typed::get<IDX::Y2>(X) * motion_params_.lr_ratio) *
+                          motion_params_.wheel_base_ratio_inv;
+  const double x1_rel = typed::get<IDX::X1>(X) - x_center;
+  const double y1_rel = typed::get<IDX::Y1>(X) - y_center;
+  const double x2_rel = typed::get<IDX::X2>(X) - x_center;
+  const double y2_rel = typed::get<IDX::Y2>(X) - y_center;
 
-  X(IDX::X1) = x_center + x2_rel;
-  X(IDX::Y1) = y_center + y2_rel;
-  X(IDX::X2) = x_center + x1_rel;
-  X(IDX::Y2) = y_center + y1_rel;
+  typed::set<IDX::X1>(X, x_center + x2_rel);
+  typed::set<IDX::Y1>(X, y_center + y2_rel);
+  typed::set<IDX::X2>(X, x_center + x1_rel);
+  typed::set<IDX::Y2>(X, y_center + y1_rel);
 
   // reverse longitudinal velocity (U) direction
-  X(IDX::U) = -X(IDX::U);
+  typed::set<IDX::U>(X, -typed::get<IDX::U>(X));
   // horizontal velocity does not change
 
   // covariance transform T*P*T^T: swap the axle rows/columns and negate the U cross-covariances
   // U self-variance remains unchanged
-  P.row(IDX::X1).swap(P.row(IDX::X2));
-  P.row(IDX::Y1).swap(P.row(IDX::Y2));
-  P.col(IDX::X1).swap(P.col(IDX::X2));
-  P.col(IDX::Y1).swap(P.col(IDX::Y2));
-  P.row(IDX::U) *= -1.0;
-  P.col(IDX::U) *= -1.0;
+  typed::swap_axes<IDX::X1, IDX::X2, StateVec>(P);
+  typed::swap_axes<IDX::Y1, IDX::Y2, StateVec>(P);
+  typed::negate_axis<IDX::U>(P);
 }
 
 bool BicycleMotionModel::flipOrientation()
@@ -422,8 +415,10 @@ bool BicycleMotionModel::limitStates()
   ekf_.getP(P_t);
 
   // maximum velocity
-  if (!(-motion_params_.max_vel <= X_t(IDX::U) && X_t(IDX::U) <= motion_params_.max_vel)) {
-    X_t(IDX::U) = X_t(IDX::U) < 0 ? -motion_params_.max_vel : motion_params_.max_vel;
+  if (!(-motion_params_.max_vel <= typed::get<IDX::U>(X_t) &&
+        typed::get<IDX::U>(X_t) <= motion_params_.max_vel)) {
+    typed::set<IDX::U>(
+      X_t, typed::get<IDX::U>(X_t) < 0 ? -motion_params_.max_vel : motion_params_.max_vel);
   }
 
   // maximum lateral velocity: limited by the tighter of two physical constraints
@@ -433,17 +428,20 @@ bool BicycleMotionModel::limitStates()
   //     -> vel_lat_limit = vel_long * tan(max_slip)           (tighter at low speed, -> 0 when
   //     stopped)
   {
-    const double wheel_base = std::hypot(X_t(IDX::X2) - X_t(IDX::X1), X_t(IDX::Y2) - X_t(IDX::Y1));
+    const double wheel_base = std::hypot(
+      typed::get<IDX::X2>(X_t) - typed::get<IDX::X1>(X_t),
+      typed::get<IDX::Y2>(X_t) - typed::get<IDX::Y1>(X_t));
     constexpr double acc_lat_max = 9.81 * 0.5;  // [m/s^2] maximum lateral acceleration (0.5g)
     constexpr double vel_long_eps = 1e-6;       // [m/s] epsilon to guard against division by zero
-    const double vel_long_abs = std::abs(X_t(IDX::U));
+    const double vel_long_abs = std::abs(typed::get<IDX::U>(X_t));
     const double vel_lat_limit_accel =
       acc_lat_max * wheel_base / std::max(vel_long_abs, vel_long_eps);
     const double vel_lat_limit_slip = vel_long_abs * std::tan(motion_params_.q_max_slip_angle);
     const double vel_lat_limit_adjusted = std::min(vel_lat_limit_accel, vel_lat_limit_slip);
-    if (std::abs(X_t(IDX::V)) > vel_lat_limit_adjusted) {
+    if (std::abs(typed::get<IDX::V>(X_t)) > vel_lat_limit_adjusted) {
       // limit lateral velocity
-      X_t(IDX::V) = X_t(IDX::V) < 0 ? -vel_lat_limit_adjusted : vel_lat_limit_adjusted;
+      typed::set<IDX::V>(
+        X_t, typed::get<IDX::V>(X_t) < 0 ? -vel_lat_limit_adjusted : vel_lat_limit_adjusted);
     }
   }
 
@@ -462,10 +460,10 @@ bool BicycleMotionModel::adjustPosition(const double & delta_x, const double & d
   StateMat P_t;
   ekf_.getX(X_t);
   ekf_.getP(P_t);
-  X_t(IDX::X1) += delta_x;
-  X_t(IDX::Y1) += delta_y;
-  X_t(IDX::X2) += delta_x;
-  X_t(IDX::Y2) += delta_y;
+  typed::set<IDX::X1>(X_t, typed::get<IDX::X1>(X_t) + delta_x);
+  typed::set<IDX::Y1>(X_t, typed::get<IDX::Y1>(X_t) + delta_y);
+  typed::set<IDX::X2>(X_t, typed::get<IDX::X2>(X_t) + delta_x);
+  typed::set<IDX::Y2>(X_t, typed::get<IDX::Y2>(X_t) + delta_y);
   ekf_.init(X_t, P_t);
 
   return true;
@@ -485,16 +483,19 @@ bool BicycleMotionModel::blendAxleCovariance(const double blend_ratio)
   // S P S^T, where S swaps the rear/front axle points (X1,Y1)<->(X2,Y2) and leaves velocities
   // alone.
   StateMat P_swapped = P_t;
-  P_swapped.row(IDX::X1).swap(P_swapped.row(IDX::X2));
-  P_swapped.row(IDX::Y1).swap(P_swapped.row(IDX::Y2));
-  P_swapped.col(IDX::X1).swap(P_swapped.col(IDX::X2));
-  P_swapped.col(IDX::Y1).swap(P_swapped.col(IDX::Y2));
+  typed::swap_axes<IDX::X1, IDX::X2, StateVec>(P_swapped);
+  typed::swap_axes<IDX::Y1, IDX::Y2, StateVec>(P_swapped);
 
   // Convex combination toward the persymmetric average scales the mean<->difference coupling by
   // (1 - alpha); the diagonal top-up keeps every variance at or above its original value, so the
   // smaller axle variance inflates toward the larger one and no axis tightens. PSD-preserving.
   StateMat P_new = (1.0 - 0.5 * alpha) * P_t + (0.5 * alpha) * P_swapped;
-  P_new.diagonal() += (0.5 * alpha) * (P_swapped.diagonal() - P_t.diagonal()).cwiseAbs();
+  [&]<std::size_t... I>(std::index_sequence<I...>) {
+    (typed::set<I, I>(
+       P_new, typed::get<I, I>(P_new) +
+                (0.5 * alpha) * std::abs(typed::get<I, I>(P_swapped) - typed::get<I, I>(P_t))),
+     ...);
+  }(std::make_index_sequence<DIM>{});
 
   ekf_.init(X_t, P_new);  // covariance-only update
 
@@ -540,12 +541,12 @@ bool BicycleMotionModel::predictStateStep(const double dt, KalmanFilter & ekf) c
   StateVec X_t;
   ekf.getX(X_t);
 
-  const double & x1 = X_t(IDX::X1);
-  const double & y1 = X_t(IDX::Y1);
-  const double & x2 = X_t(IDX::X2);
-  const double & y2 = X_t(IDX::Y2);
-  const double & vel_long = X_t(IDX::U);
-  const double & vel_lat = X_t(IDX::V);
+  const double & x1 = typed::get<IDX::X1>(X_t);
+  const double & y1 = typed::get<IDX::Y1>(X_t);
+  const double & x2 = typed::get<IDX::X2>(X_t);
+  const double & y2 = typed::get<IDX::Y2>(X_t);
+  const double & vel_long = typed::get<IDX::U>(X_t);
+  const double & vel_lat = typed::get<IDX::V>(X_t);
 
   const double wheel_base = std::hypot(x2 - x1, y2 - y1);
   const double sin_yaw = (y2 - y1) / wheel_base;
@@ -556,46 +557,45 @@ bool BicycleMotionModel::predictStateStep(const double dt, KalmanFilter & ekf) c
 
   // Predict state vector X t+1
   StateVec X_next_t;
-  X_next_t(IDX::X1) = x1 + vel_long * cos_yaw_dt;
-  X_next_t(IDX::Y1) = y1 + vel_long * sin_yaw_dt;
-  X_next_t(IDX::X2) = x2 + vel_long * cos_yaw_dt - vel_lat * sin_yaw_dt;
-  X_next_t(IDX::Y2) = y2 + vel_long * sin_yaw_dt + vel_lat * cos_yaw_dt;
-  X_next_t(IDX::U) = vel_long;  // velocity does not change
+  typed::set<IDX::X1>(X_next_t, x1 + vel_long * cos_yaw_dt);
+  typed::set<IDX::Y1>(X_next_t, y1 + vel_long * sin_yaw_dt);
+  typed::set<IDX::X2>(X_next_t, x2 + vel_long * cos_yaw_dt - vel_lat * sin_yaw_dt);
+  typed::set<IDX::Y2>(X_next_t, y2 + vel_long * sin_yaw_dt + vel_lat * cos_yaw_dt);
+  typed::set<IDX::U>(X_next_t, vel_long);  // velocity does not change
   // Apply exponential decay to slip angle over time, with a half-life
   constexpr double half_life = 1.5;                    // [s] half-life of the exponential decay
   constexpr double gamma = 0.69314718056 / half_life;  // natural logarithm of 2 / half-life
   const double decay_rate = std::exp(-gamma * dt);     // decay rate for half-life
-  X_next_t(IDX::V) = vel_lat * decay_rate;             // lateral velocity decays exponentially
+  typed::set<IDX::V>(X_next_t, vel_lat * decay_rate);  // lateral velocity decays exponentially
 
   // State transition matrix A
-  ProcessMat A;
-  A.setZero();
+  ProcessMat A{};
 
-  A(IDX::X1, IDX::X1) = 1.0 - vel_long * wheel_base_inv_dt;
-  A(IDX::X1, IDX::X2) = vel_long * wheel_base_inv_dt;
-  A(IDX::X1, IDX::U) = cos_yaw_dt;
+  typed::set<IDX::X1, IDX::X1>(A, 1.0 - vel_long * wheel_base_inv_dt);
+  typed::set<IDX::X1, IDX::X2>(A, vel_long * wheel_base_inv_dt);
+  typed::set<IDX::X1, IDX::U>(A, cos_yaw_dt);
 
-  A(IDX::Y1, IDX::Y1) = 1.0 - vel_long * wheel_base_inv_dt;
-  A(IDX::Y1, IDX::Y2) = vel_long * wheel_base_inv_dt;
-  A(IDX::Y1, IDX::U) = sin_yaw_dt;
+  typed::set<IDX::Y1, IDX::Y1>(A, 1.0 - vel_long * wheel_base_inv_dt);
+  typed::set<IDX::Y1, IDX::Y2>(A, vel_long * wheel_base_inv_dt);
+  typed::set<IDX::Y1, IDX::U>(A, sin_yaw_dt);
 
-  A(IDX::X2, IDX::X1) = -vel_long * wheel_base_inv_dt;
-  A(IDX::X2, IDX::Y1) = vel_lat * wheel_base_inv_dt;
-  A(IDX::X2, IDX::X2) = 1.0 + vel_long * wheel_base_inv_dt;
-  A(IDX::X2, IDX::Y2) = -vel_lat * wheel_base_inv_dt;
-  A(IDX::X2, IDX::U) = cos_yaw_dt;
-  A(IDX::X2, IDX::V) = -sin_yaw_dt;
+  typed::set<IDX::X2, IDX::X1>(A, -vel_long * wheel_base_inv_dt);
+  typed::set<IDX::X2, IDX::Y1>(A, vel_lat * wheel_base_inv_dt);
+  typed::set<IDX::X2, IDX::X2>(A, 1.0 + vel_long * wheel_base_inv_dt);
+  typed::set<IDX::X2, IDX::Y2>(A, -vel_lat * wheel_base_inv_dt);
+  typed::set<IDX::X2, IDX::U>(A, cos_yaw_dt);
+  typed::set<IDX::X2, IDX::V>(A, -sin_yaw_dt);
 
-  A(IDX::Y2, IDX::X1) = -vel_lat * wheel_base_inv_dt;
-  A(IDX::Y2, IDX::Y1) = -vel_long * wheel_base_inv_dt;
-  A(IDX::Y2, IDX::X2) = vel_lat * wheel_base_inv_dt;
-  A(IDX::Y2, IDX::Y2) = 1.0 + vel_long * wheel_base_inv_dt;
-  A(IDX::Y2, IDX::U) = sin_yaw_dt;
-  A(IDX::Y2, IDX::V) = cos_yaw_dt;
+  typed::set<IDX::Y2, IDX::X1>(A, -vel_lat * wheel_base_inv_dt);
+  typed::set<IDX::Y2, IDX::Y1>(A, -vel_long * wheel_base_inv_dt);
+  typed::set<IDX::Y2, IDX::X2>(A, vel_lat * wheel_base_inv_dt);
+  typed::set<IDX::Y2, IDX::Y2>(A, 1.0 + vel_long * wheel_base_inv_dt);
+  typed::set<IDX::Y2, IDX::U>(A, sin_yaw_dt);
+  typed::set<IDX::Y2, IDX::V>(A, cos_yaw_dt);
 
   // velocity does not change
-  A(IDX::U, IDX::U) = 1.0;
-  A(IDX::V, IDX::V) = decay_rate;
+  typed::set<IDX::U, IDX::U>(A, 1.0);
+  typed::set<IDX::V, IDX::V>(A, decay_rate);
 
   // Process noise covariance Q
   const double vel_long_abs = std::abs(vel_long);
@@ -625,37 +625,36 @@ bool BicycleMotionModel::predictStateStep(const double dt, KalmanFilter & ekf) c
   const double cos_yaw_sq = cos_yaw * cos_yaw;
   const double sin_cos_yaw = sin_yaw * cos_yaw;
 
-  StateMat Q;
-  Q.setZero();
-  Q(IDX::X1, IDX::X1) = (q_cov_long * cos_yaw_sq + q_cov_lat * sin_yaw_sq);
-  Q(IDX::X1, IDX::Y1) = ((q_cov_long - q_cov_lat) * sin_cos_yaw);
-  Q(IDX::Y1, IDX::X1) = Q(IDX::X1, IDX::Y1);
-  Q(IDX::Y1, IDX::Y1) = (q_cov_long * sin_yaw_sq + q_cov_lat * cos_yaw_sq);
+  StateMat Q{};
+  typed::set<IDX::X1, IDX::X1>(Q, (q_cov_long * cos_yaw_sq + q_cov_lat * sin_yaw_sq));
+  typed::set<IDX::X1, IDX::Y1>(Q, ((q_cov_long - q_cov_lat) * sin_cos_yaw));
+  typed::set<IDX::Y1, IDX::X1>(Q, typed::get<IDX::X1, IDX::Y1>(Q));
+  typed::set<IDX::Y1, IDX::Y1>(Q, (q_cov_long * sin_yaw_sq + q_cov_lat * cos_yaw_sq));
 
-  Q(IDX::X2, IDX::X2) = (q_cov_long2 * cos_yaw_sq + q_cov_lat2 * sin_yaw_sq);
-  Q(IDX::X2, IDX::Y2) = ((q_cov_long2 - q_cov_lat2) * sin_cos_yaw);
-  Q(IDX::Y2, IDX::X2) = Q(IDX::X2, IDX::Y2);
-  Q(IDX::Y2, IDX::Y2) = (q_cov_long2 * sin_yaw_sq + q_cov_lat2 * cos_yaw_sq);
+  typed::set<IDX::X2, IDX::X2>(Q, (q_cov_long2 * cos_yaw_sq + q_cov_lat2 * sin_yaw_sq));
+  typed::set<IDX::X2, IDX::Y2>(Q, ((q_cov_long2 - q_cov_lat2) * sin_cos_yaw));
+  typed::set<IDX::Y2, IDX::X2>(Q, typed::get<IDX::X2, IDX::Y2>(Q));
+  typed::set<IDX::Y2, IDX::Y2>(Q, (q_cov_long2 * sin_yaw_sq + q_cov_lat2 * cos_yaw_sq));
 
   // Front/rear position process noise splits into a common-mode part C (whole-body translation from
   // longitudinal/lateral acceleration, shared identically by both axle points) and a differential
   // part D (wheel-base growth + heading swing) that acts on the front point only:
   //   Q_pos = [[ C , C   ],
   //            [ C , C+D ]]
-  Q(IDX::X1, IDX::X2) = Q(IDX::X1, IDX::X1);
-  Q(IDX::X2, IDX::X1) = Q(IDX::X1, IDX::X1);
-  Q(IDX::Y1, IDX::Y2) = Q(IDX::Y1, IDX::Y1);
-  Q(IDX::Y2, IDX::Y1) = Q(IDX::Y1, IDX::Y1);
-  Q(IDX::X1, IDX::Y2) = Q(IDX::X1, IDX::Y1);
-  Q(IDX::Y2, IDX::X1) = Q(IDX::X1, IDX::Y1);
-  Q(IDX::Y1, IDX::X2) = Q(IDX::X1, IDX::Y1);
-  Q(IDX::X2, IDX::Y1) = Q(IDX::X1, IDX::Y1);
+  typed::set<IDX::X1, IDX::X2>(Q, typed::get<IDX::X1, IDX::X1>(Q));
+  typed::set<IDX::X2, IDX::X1>(Q, typed::get<IDX::X1, IDX::X1>(Q));
+  typed::set<IDX::Y1, IDX::Y2>(Q, typed::get<IDX::Y1, IDX::Y1>(Q));
+  typed::set<IDX::Y2, IDX::Y1>(Q, typed::get<IDX::Y1, IDX::Y1>(Q));
+  typed::set<IDX::X1, IDX::Y2>(Q, typed::get<IDX::X1, IDX::Y1>(Q));
+  typed::set<IDX::Y2, IDX::X1>(Q, typed::get<IDX::X1, IDX::Y1>(Q));
+  typed::set<IDX::Y1, IDX::X2>(Q, typed::get<IDX::X1, IDX::Y1>(Q));
+  typed::set<IDX::X2, IDX::Y1>(Q, typed::get<IDX::X1, IDX::Y1>(Q));
 
   // covariance of velocity
   const double q_cov_vel_long = motion_params_.q_cov_acc_long * dt2;
   const double q_cov_vel_lat = motion_params_.q_cov_acc_lat * dt2;
-  Q(IDX::U, IDX::U) = q_cov_vel_long;
-  Q(IDX::V, IDX::V) = q_cov_vel_lat;
+  typed::set<IDX::U, IDX::U>(Q, q_cov_vel_long);
+  typed::set<IDX::V, IDX::V>(Q, q_cov_vel_lat);
 
   // control-input model B and control-input u are not used
   // Eigen::MatrixXd B = Eigen::MatrixXd::Zero(DIM, DIM);
@@ -675,17 +674,23 @@ bool BicycleMotionModel::getPredictedState(
   if (!MotionModel::getPredictedState(time, X, P)) {
     return false;
   }
-  const double yaw = std::atan2(X(IDX::Y2) - X(IDX::Y1), X(IDX::X2) - X(IDX::X1));
-  const double wheel_base = std::hypot(X(IDX::X2) - X(IDX::X1), X(IDX::Y2) - X(IDX::Y1));
+  const double yaw = std::atan2(
+    typed::get<IDX::Y2>(X) - typed::get<IDX::Y1>(X),
+    typed::get<IDX::X2>(X) - typed::get<IDX::X1>(X));
+  const double wheel_base = std::hypot(
+    typed::get<IDX::X2>(X) - typed::get<IDX::X1>(X),
+    typed::get<IDX::Y2>(X) - typed::get<IDX::Y1>(X));
   const double wheel_base_inv = 1.0 / wheel_base;
   const double wheel_base_inv_sq = wheel_base_inv * wheel_base_inv;
-  const double sin_yaw = (X(IDX::Y2) - X(IDX::Y1)) * wheel_base_inv;
-  const double cos_yaw = (X(IDX::X2) - X(IDX::X1)) * wheel_base_inv;
+  const double sin_yaw = (typed::get<IDX::Y2>(X) - typed::get<IDX::Y1>(X)) * wheel_base_inv;
+  const double cos_yaw = (typed::get<IDX::X2>(X) - typed::get<IDX::X1>(X)) * wheel_base_inv;
 
   // set position
-  pose.position.x = (X(IDX::X1) * motion_params_.lf_ratio + X(IDX::X2) * motion_params_.lr_ratio) *
+  pose.position.x = (typed::get<IDX::X1>(X) * motion_params_.lf_ratio +
+                     typed::get<IDX::X2>(X) * motion_params_.lr_ratio) *
                     motion_params_.wheel_base_ratio_inv;
-  pose.position.y = (X(IDX::Y1) * motion_params_.lf_ratio + X(IDX::Y2) * motion_params_.lr_ratio) *
+  pose.position.y = (typed::get<IDX::Y1>(X) * motion_params_.lf_ratio +
+                     typed::get<IDX::Y2>(X) * motion_params_.lr_ratio) *
                     motion_params_.wheel_base_ratio_inv;
   pose.position.z = z_;
 
@@ -698,12 +703,13 @@ bool BicycleMotionModel::getPredictedState(
   pose.orientation.w = quaternion.w();
 
   // set twist
-  twist.linear.x = X(IDX::U);
-  twist.linear.y = X(IDX::V) / motion_params_.wheel_pos_ratio;  // scaled by wheel position ratio
+  twist.linear.x = typed::get<IDX::U>(X);
+  twist.linear.y =
+    typed::get<IDX::V>(X) / motion_params_.wheel_pos_ratio;  // scaled by wheel position ratio
   twist.linear.z = 0.0;
   twist.angular.x = 0.0;
   twist.angular.y = 0.0;
-  twist.angular.z = X(IDX::V) * wheel_base_inv;
+  twist.angular.z = typed::get<IDX::V>(X) * wheel_base_inv;
 
   constexpr double default_cov = 0.1 * 0.1;
   // Set pose covariance
@@ -715,30 +721,36 @@ bool BicycleMotionModel::getPredictedState(
   // cross-covariance that a single-axle-point copy dropped.
   const double w_rear = motion_params_.lf_ratio * motion_params_.wheel_base_ratio_inv;
   const double w_front = motion_params_.lr_ratio * motion_params_.wheel_base_ratio_inv;
-  Eigen::Matrix<double, 3, 4> G;
-  G << w_rear, 0.0, w_front, 0.0,  // center_x
-    0.0, w_rear, 0.0, w_front,     // center_y
-    sin_yaw * wheel_base_inv, -cos_yaw * wheel_base_inv, -sin_yaw * wheel_base_inv,
-    cos_yaw * wheel_base_inv;  // yaw
-  const Eigen::Matrix3d M = G * P.topLeftCorner<4, 4>() * G.transpose();
+  using Pose = typed::Vector<typed::Length, typed::Length, typed::Angle>;
+  typed::Jacobian<Pose, StateVec> G{};  // the velocity columns are zero
+  typed::set<0, IDX::X1>(G, w_rear);    // center_x
+  typed::set<0, IDX::X2>(G, w_front);
+  typed::set<1, IDX::Y1>(G, w_rear);  // center_y
+  typed::set<1, IDX::Y2>(G, w_front);
+  typed::set<2, IDX::X1>(G, sin_yaw * wheel_base_inv);  // yaw
+  typed::set<2, IDX::Y1>(G, -cos_yaw * wheel_base_inv);
+  typed::set<2, IDX::X2>(G, -sin_yaw * wheel_base_inv);
+  typed::set<2, IDX::Y2>(G, cos_yaw * wheel_base_inv);
+  const auto M = G * P * typed::transposed(G);
 
-  pose_cov[XYZRPY_COV_IDX::X_X] = M(0, 0);
-  pose_cov[XYZRPY_COV_IDX::X_Y] = M(0, 1);
-  pose_cov[XYZRPY_COV_IDX::Y_X] = M(1, 0);
-  pose_cov[XYZRPY_COV_IDX::Y_Y] = M(1, 1);
-  pose_cov[XYZRPY_COV_IDX::X_YAW] = M(0, 2);
-  pose_cov[XYZRPY_COV_IDX::YAW_X] = M(2, 0);
-  pose_cov[XYZRPY_COV_IDX::Y_YAW] = M(1, 2);
-  pose_cov[XYZRPY_COV_IDX::YAW_Y] = M(2, 1);
-  pose_cov[XYZRPY_COV_IDX::YAW_YAW] = M(2, 2);
+  pose_cov[XYZRPY_COV_IDX::X_X] = typed::get<0, 0>(M);
+  pose_cov[XYZRPY_COV_IDX::X_Y] = typed::get<0, 1>(M);
+  pose_cov[XYZRPY_COV_IDX::Y_X] = typed::get<1, 0>(M);
+  pose_cov[XYZRPY_COV_IDX::Y_Y] = typed::get<1, 1>(M);
+  pose_cov[XYZRPY_COV_IDX::X_YAW] = typed::get<0, 2>(M);
+  pose_cov[XYZRPY_COV_IDX::YAW_X] = typed::get<2, 0>(M);
+  pose_cov[XYZRPY_COV_IDX::Y_YAW] = typed::get<1, 2>(M);
+  pose_cov[XYZRPY_COV_IDX::YAW_Y] = typed::get<2, 1>(M);
+  pose_cov[XYZRPY_COV_IDX::YAW_YAW] = typed::get<2, 2>(M);
   pose_cov[XYZRPY_COV_IDX::Z_Z] = default_cov;
   pose_cov[XYZRPY_COV_IDX::ROLL_ROLL] = default_cov;
   pose_cov[XYZRPY_COV_IDX::PITCH_PITCH] = default_cov;
 
   // set twist covariance
-  twist_cov[XYZRPY_COV_IDX::X_X] = P(IDX::U, IDX::U);
-  twist_cov[XYZRPY_COV_IDX::Y_Y] = P(IDX::V, IDX::V) / motion_params_.wheel_pos_ratio_sq;
-  twist_cov[XYZRPY_COV_IDX::YAW_YAW] = P(IDX::V, IDX::V) * wheel_base_inv_sq;
+  twist_cov[XYZRPY_COV_IDX::X_X] = typed::get<IDX::U, IDX::U>(P);
+  twist_cov[XYZRPY_COV_IDX::Y_Y] =
+    typed::get<IDX::V, IDX::V>(P) / motion_params_.wheel_pos_ratio_sq;
+  twist_cov[XYZRPY_COV_IDX::YAW_YAW] = typed::get<IDX::V, IDX::V>(P) * wheel_base_inv_sq;
   twist_cov[XYZRPY_COV_IDX::Z_Z] = default_cov;
   twist_cov[XYZRPY_COV_IDX::ROLL_ROLL] = default_cov;
   twist_cov[XYZRPY_COV_IDX::PITCH_PITCH] = default_cov;

@@ -26,7 +26,8 @@
 namespace autoware::multi_object_tracker
 {
 
-class CVMotionModel : public MotionModel<4>
+class CVMotionModel
+: public MotionModel<typed::Vector<typed::Length, typed::Length, typed::Speed, typed::Speed>>
 {
 private:
   // attributes

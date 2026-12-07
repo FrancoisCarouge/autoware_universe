@@ -25,7 +25,7 @@
 namespace autoware::multi_object_tracker
 {
 
-class StaticMotionModel : public MotionModel<2>
+class StaticMotionModel : public MotionModel<typed::Vector<typed::Length, typed::Length>>
 {
 private:
   // attributes

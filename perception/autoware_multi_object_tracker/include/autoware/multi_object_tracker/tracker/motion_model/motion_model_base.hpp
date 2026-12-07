@@ -15,9 +15,8 @@
 #ifndef AUTOWARE__MULTI_OBJECT_TRACKER__TRACKER__MOTION_MODEL__MOTION_MODEL_BASE_HPP_
 #define AUTOWARE__MULTI_OBJECT_TRACKER__TRACKER__MOTION_MODEL__MOTION_MODEL_BASE_HPP_
 
-#include "autoware/multi_object_tracker/kalman_filter_template.hpp"
+#include "autoware/multi_object_tracker/typed_kalman_filter.hpp"
 
-#include <Eigen/Core>
 #include <rclcpp/rclcpp.hpp>
 
 #include <geometry_msgs/msg/quaternion.hpp>
@@ -26,7 +25,7 @@
 
 namespace autoware::multi_object_tracker
 {
-template <int StateSize, int MeasurementSize = 2>
+template <typename State>
 class MotionModel
 {
 private:
@@ -35,11 +34,11 @@ private:
 
 protected:
   rclcpp::Time last_prediction_time_;
-  KalmanFilterTemplate<StateSize, MeasurementSize> ekf_;
+  TypedKalmanFilter<State> ekf_;
   // Cache for prediction to avoid repeated allocations
-  mutable KalmanFilterTemplate<StateSize, MeasurementSize> tmp_ekf_for_no_update_;
+  mutable TypedKalmanFilter<State> tmp_ekf_for_no_update_;
   // Dimensionality constants (accessible to derived classes)
-  static constexpr int DIM = StateSize;
+  static constexpr int DIM = State::rows;
 
   // Residual kinematic state not estimated by the EKF (all models are 2D in x/y).
   double z_{0.0};
@@ -56,13 +55,14 @@ public:
   double getZ() const noexcept { return z_; }
   const geometry_msgs::msg::Quaternion & getOrientation() const noexcept { return orientation_; }
   // Add these type aliases for convenience
-  using KalmanFilter = KalmanFilterTemplate<StateSize, MeasurementSize>;
+  using KalmanFilter = TypedKalmanFilter<State>;
   using StateVec = typename KalmanFilter::StateVec;
   using StateMat = typename KalmanFilter::StateMat;
-  using MeasVec = typename KalmanFilter::MeasVec;
-  using MeasMat = typename KalmanFilter::MeasMat;
   using ProcessMat = typename KalmanFilter::ProcessMat;
-  using MeasModelMat = typename KalmanFilter::MeasModelMat;
+  template <typename Output>
+  using MeasMat = typename KalmanFilter::template MeasMat<Output>;
+  template <typename Output>
+  using MeasModelMat = typename KalmanFilter::template MeasModelMat<Output>;
 
   MotionModel() : last_prediction_time_(rclcpp::Time(0, 0)) {}
   virtual ~MotionModel() = default;
@@ -85,8 +85,7 @@ public:
   bool predictState(const rclcpp::Time & time);
   bool getPredictedState(const rclcpp::Time & time, StateVec & X, StateMat & P) const;
 
-  virtual bool predictStateStep(
-    const double dt, KalmanFilterTemplate<StateSize, MeasurementSize> & ekf) const = 0;
+  virtual bool predictStateStep(const double dt, KalmanFilter & ekf) const = 0;
   virtual bool getPredictedState(
     const rclcpp::Time & time, geometry_msgs::msg::Pose & pose, std::array<double, 36> & pose_cov,
     geometry_msgs::msg::Twist & twist, std::array<double, 36> & twist_cov) const = 0;
@@ -94,8 +93,8 @@ public:
 
 // === Implementation ===
 
-template <int StateSize, int MeasurementSize>
-bool MotionModel<StateSize, MeasurementSize>::initialize(
+template <typename State>
+bool MotionModel<State>::initialize(
   const rclcpp::Time & time, const StateVec & X, const StateMat & P)
 {
   // initialize Kalman filter
@@ -110,8 +109,8 @@ bool MotionModel<StateSize, MeasurementSize>::initialize(
   return true;
 }
 
-template <int StateSize, int MeasurementSize>
-bool MotionModel<StateSize, MeasurementSize>::predictState(const rclcpp::Time & time)
+template <typename State>
+bool MotionModel<State>::predictState(const rclcpp::Time & time)
 {
   // check if the state is initialized
   if (!checkInitialized()) return false;
@@ -140,8 +139,8 @@ bool MotionModel<StateSize, MeasurementSize>::predictState(const rclcpp::Time & 
   return true;
 }
 
-template <int StateSize, int MeasurementSize>
-bool MotionModel<StateSize, MeasurementSize>::getPredictedState(
+template <typename State>
+bool MotionModel<State>::getPredictedState(
   const rclcpp::Time & time, StateVec & X, StateMat & P) const
 {
   // check if the state is initialized

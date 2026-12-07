@@ -27,7 +27,9 @@ namespace autoware::multi_object_tracker
 {
 
 // cspell: ignore CTRV
-class CTRVMotionModel : public MotionModel<5>
+class CTRVMotionModel
+: public MotionModel<
+    typed::Vector<typed::Length, typed::Length, typed::Angle, typed::Speed, typed::AngularSpeed>>
 {
 private:
   // attributes
