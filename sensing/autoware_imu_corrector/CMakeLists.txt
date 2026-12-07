@@ -6,6 +6,11 @@ set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 autoware_package()
 
+find_package(fcarouge-kalman REQUIRED)
+find_package(fcarouge-typed-linear-algebra REQUIRED)
+find_package(fcarouge-sparse-linear-algebra REQUIRED)
+find_package(mp-units REQUIRED)
+
 ament_auto_add_library(imu_corrector SHARED
   src/imu_corrector_core.cpp
 )
@@ -17,6 +22,13 @@ ament_auto_add_library(gyro_bias_estimator SHARED
 
 target_include_directories(gyro_bias_estimator
   PUBLIC include
+)
+
+target_link_libraries(gyro_bias_estimator
+  fcarouge-kalman::kalman
+  fcarouge-typed-linear-algebra::tlinalg
+  fcarouge-sparse-linear-algebra::slinalg
+  mp-units::mp-units
 )
 
 autoware_agnocast_wrapper_register_node(imu_corrector

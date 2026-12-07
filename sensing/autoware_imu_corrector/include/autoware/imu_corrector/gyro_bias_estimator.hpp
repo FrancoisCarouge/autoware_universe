@@ -14,9 +14,9 @@
 #ifndef AUTOWARE__IMU_CORRECTOR__GYRO_BIAS_ESTIMATOR_HPP_
 #define AUTOWARE__IMU_CORRECTOR__GYRO_BIAS_ESTIMATOR_HPP_
 
+#include "autoware/imu_corrector/scale_filters.hpp"
 #include "gyro_bias_estimation_module.hpp"
 
-#include <Eigen/Dense>
 #include <autoware/agnocast_wrapper/diagnostic_updater.hpp>
 #include <autoware/agnocast_wrapper/node.hpp>
 #include <autoware/agnocast_wrapper/tf2.hpp>
@@ -53,10 +53,7 @@ public:
   // EKF variables
   struct EKFEstimateScaleRateVars
   {
-    double estimated_scale_rate_;
-    double p_;
-    double q_;
-    double r_;
+    ScaleRateFilter filter_;  // scale, its variance, process and measurement noises
     double max_variance_;
     double min_covariance_;
     double variance_p_after_;
@@ -71,10 +68,7 @@ public:
 
   struct EKFEstimateScaleAngleVars
   {
-    Eigen::Vector2d x_state_;  // [angle (radians), scale]
-    Eigen::Matrix2d p_angle_;
-    Eigen::Matrix2d q_angle_;
-    Eigen::Matrix<double, 1, 1> r_angle_;
+    ScaleAngleFilter filter_;  // [angle (radians), scale], covariance, and noises
     double initial_scale_;
     double process_noise_q_angle_;
     double noise_ekf_r_angle_;

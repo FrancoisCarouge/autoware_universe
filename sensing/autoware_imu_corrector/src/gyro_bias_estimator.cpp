@@ -30,6 +30,8 @@ namespace autoware::imu_corrector
 namespace
 {
 constexpr double kYawStateProcessNoise = 1e-8;
+using mp_units::si::radian;
+using mp_units::si::second;
 }  // namespace
 
 GyroBiasEstimator::GyroBiasEstimator(const rclcpp::NodeOptions & options)
@@ -84,8 +86,8 @@ GyroBiasEstimator::GyroBiasEstimator(const rclcpp::NodeOptions & options)
   pose_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
     "~/input/pose_ndt", rclcpp::SensorDataQoS(),
     [this](
-      const AUTOWARE_MESSAGE_CONST_SHARED_PTR(
-        geometry_msgs::msg::PoseWithCovarianceStamped) & msg) { callback_pose_msg(msg); });
+      const AUTOWARE_MESSAGE_CONST_SHARED_PTR(geometry_msgs::msg::PoseWithCovarianceStamped) &
+      msg) { callback_pose_msg(msg); });
   gyro_scale_pub_ = create_publisher<geometry_msgs::msg::Vector3Stamped>(
     "~/output/gyro_scale", rclcpp::SensorDataQoS());
   imu_scaled_pub_ = create_publisher<sensor_msgs::msg::Imu>("~/output/imu_scaled", rclcpp::QoS{1});
@@ -126,13 +128,13 @@ GyroBiasEstimator::GyroBiasEstimator(const rclcpp::NodeOptions & options)
   double noise_ekf_r = declare_parameter<double>("ekf_rate.measurement_noise_r");
   ekf_rate_.max_variance_ = declare_parameter<double>("ekf_rate.max_variance_p");
   ekf_rate_.min_covariance_ = declare_parameter<double>("ekf_rate.min_covariance");
-  ekf_rate_.estimated_scale_rate_ = initial_scale;
-  ekf_rate_.p_ = ekf_rate_.max_variance_;
-  ekf_rate_.q_ = declare_parameter<double>("ekf_rate.process_noise_q");
+  ekf_rate_.filter_.reset(initial_scale * mp_units::one, ekf_rate_.max_variance_ * mp_units::one);
+  ekf_rate_.filter_.set_process_noise(
+    declare_parameter<double>("ekf_rate.process_noise_q") * mp_units::one);
   ekf_rate_.variance_p_after_ = declare_parameter<double>("ekf_rate.variance_p_after");
   ekf_rate_.measurement_noise_r_after_ =
     declare_parameter<double>("ekf_rate.measurement_noise_r_after");
-  ekf_rate_.r_ = noise_ekf_r * noise_ekf_r;
+  ekf_rate_.filter_.set_measurement_noise(noise_ekf_r * (radian / second));
   ekf_rate_.filtered_scale_rate_ = initial_scale;
   ekf_rate_.process_noise_q_after_ = declare_parameter<double>("ekf_rate.process_noise_q_after");
   ekf_rate_.samples_to_init_ = declare_parameter<int>("ekf_rate.samples_to_init");
@@ -140,15 +142,14 @@ GyroBiasEstimator::GyroBiasEstimator(const rclcpp::NodeOptions & options)
   ekf_rate_.n_big_changes_detected_ = 0;
 
   ekf_angle_.initial_scale_ = initial_scale;
-  ekf_angle_.x_state_(0) = 0.0;                        // angle
-  ekf_angle_.x_state_(1) = ekf_angle_.initial_scale_;  // estimated scale
   ekf_angle_.estimated_scale_angle_ = ekf_angle_.initial_scale_;
   ekf_angle_.max_variance_p_angle_ = declare_parameter<double>("ekf_angle.variance_p_angle");
   ekf_angle_.noise_ekf_r_angle_ = declare_parameter<double>("ekf_angle.measurement_noise_r_angle");
-  ekf_angle_.q_angle_ << kYawStateProcessNoise, 0, 0,
-    declare_parameter<double>("ekf_angle.process_noise_q_angle");
-  ekf_angle_.p_angle_ << ekf_angle_.max_variance_p_angle_, 0, 0, ekf_angle_.max_variance_p_angle_;
-  ekf_angle_.r_angle_ << ekf_angle_.noise_ekf_r_angle_ * ekf_angle_.noise_ekf_r_angle_;
+  ekf_angle_.process_noise_q_angle_ = declare_parameter<double>("ekf_angle.process_noise_q_angle");
+  ekf_angle_.filter_.reset(
+    0.0 * radian, ekf_angle_.initial_scale_ * mp_units::one, ekf_angle_.max_variance_p_angle_,
+    kYawStateProcessNoise * radian * radian, ekf_angle_.process_noise_q_angle_ * mp_units::one,
+    ekf_angle_.noise_ekf_r_angle_ * radian);
   ekf_angle_.filtered_scale_angle_ = ekf_angle_.initial_scale_;
   ekf_angle_.has_gyro_yaw_angle_init_ = false;
   ekf_angle_.min_covariance_angle_ = declare_parameter<double>("ekf_angle.min_covariance_angle");
@@ -243,17 +244,18 @@ void GyroBiasEstimator::callback_imu(
   gyro_yaw_rate_ = alpha_gyro_ * gyro_yaw_rate_ + (1 - alpha_gyro_) * gyro.vector.z;
 
   // EKF always update p_
-  ekf_rate_.p_ = ekf_rate_.p_ + ekf_rate_.q_;
+  ekf_rate_.filter_.predict();
+  const double rate_variance = ekf_rate_.filter_.variance().numerical_value_in(mp_units::one);
 
   // Update diagnostics when necessary
   if (gyro_info_.scale_status != diagnostic_msgs::msg::DiagnosticStatus::ERROR) {
-    if (ekf_rate_.p_ > ekf_rate_.max_variance_) {
+    if (rate_variance > ekf_rate_.max_variance_) {
       gyro_info_.scale_summary_message =
         "Covariance is high, scale estimation hasn't been updated for a while";
       gyro_info_.scale_status = diagnostic_msgs::msg::DiagnosticStatus::WARN;
       gyro_info_.scale_status_summary = "WARN";
     }
-    if (ekf_rate_.p_ < ekf_rate_.min_covariance_) {
+    if (rate_variance < ekf_rate_.min_covariance_) {
       gyro_info_.scale_summary_message = "limiting covariance";
       gyro_info_.scale_status = diagnostic_msgs::msg::DiagnosticStatus::WARN;
       gyro_info_.scale_status_summary = "WARN";
@@ -261,32 +263,25 @@ void GyroBiasEstimator::callback_imu(
   }
 
   // Limit covariance
-  if (ekf_rate_.p_ > ekf_rate_.max_variance_) {
-    ekf_rate_.p_ = ekf_rate_.max_variance_;
+  if (rate_variance > ekf_rate_.max_variance_) {
+    ekf_rate_.filter_.set_variance(ekf_rate_.max_variance_ * mp_units::one);
   }
-  if (ekf_rate_.p_ < ekf_rate_.min_covariance_) {
-    ekf_rate_.p_ = ekf_rate_.min_covariance_;
+  if (rate_variance < ekf_rate_.min_covariance_) {
+    ekf_rate_.filter_.set_variance(ekf_rate_.min_covariance_ * mp_units::one);
   }
 
   // Publish results for debugging
   if (gyro_bias_ != std::nullopt && gyro_bias_not_rotated_.has_value()) {
     // Angle is updated here but restarted when angle from pose is received
-    gyro_yaw_angle_ +=
-      (ekf_angle_.x_state_(1) * (gyro.vector.z) - gyro_bias_not_rotated_.value().z) * dt_imu;
-    ekf_angle_.x_state_(1) = (ekf_angle_.x_state_(1) * ekf_angle_.decay_coefficient_);
+    const double scale = ekf_angle_.filter_.scale().numerical_value_in(mp_units::one);
+    gyro_yaw_angle_ += (scale * (gyro.vector.z) - gyro_bias_not_rotated_.value().z) * dt_imu;
 
-    // EKF update
-    ekf_angle_.x_state_(0) = gyro_yaw_angle_;
-    Eigen::Matrix2d f_matrix;
-    f_matrix << 1, dt_imu * (gyro.vector.z - gyro_bias_not_rotated_.value().z), 0,
-      ekf_angle_.decay_coefficient_;
-    // Predict covariance with F first, then skip Q injection once reach max allowed variance.
-    ekf_angle_.p_angle_ = f_matrix * ekf_angle_.p_angle_ * f_matrix.transpose();
-    if (
-      ekf_angle_.p_angle_(0, 0) < ekf_angle_.max_variance_p_angle_ &&
-      ekf_angle_.p_angle_(1, 1) < ekf_angle_.max_variance_p_angle_) {
-      ekf_angle_.p_angle_ += ekf_angle_.q_angle_;
-    }
+    // EKF update: the yaw integrated, the scale decayed, and the covariance
+    // predicted with F first, then skip Q injection once reach max allowed variance.
+    ekf_angle_.filter_.predict(
+      gyro_yaw_angle_ * radian, scale * ekf_angle_.decay_coefficient_ * mp_units::one,
+      dt_imu * (gyro.vector.z - gyro_bias_not_rotated_.value().z) * radian,
+      ekf_angle_.decay_coefficient_ * mp_units::one, ekf_angle_.max_variance_p_angle_);
 
     if (gyro_yaw_angle_ < -M_PI) {
       gyro_yaw_angle_ += 2.0 * M_PI;
@@ -345,12 +340,11 @@ double GyroBiasEstimator::compute_yaw_rate_from_quat(
 
 void GyroBiasEstimator::reinitialize_angle_ekf(EKFEstimateScaleAngleVars & ekf_angle)
 {
-  ekf_angle.x_state_(0) = 0.0;                       // angle
-  ekf_angle.x_state_(1) = ekf_angle.initial_scale_;  // estimated scale
+  ekf_angle.filter_.reset(
+    0.0 * radian, ekf_angle.initial_scale_ * mp_units::one, ekf_angle.max_variance_p_angle_,
+    kYawStateProcessNoise * radian * radian, ekf_angle.process_noise_q_angle_ * mp_units::one,
+    ekf_angle.noise_ekf_r_angle_ * radian);
   ekf_angle.estimated_scale_angle_ = ekf_angle.initial_scale_;
-  ekf_angle.p_angle_ << ekf_angle.max_variance_p_angle_, 0, 0, ekf_angle.max_variance_p_angle_;
-  ekf_angle.q_angle_ << kYawStateProcessNoise, 0, 0, ekf_angle.process_noise_q_angle_;
-  ekf_angle.r_angle_ << ekf_angle.noise_ekf_r_angle_ * ekf_angle.noise_ekf_r_angle_;
   ekf_angle.filtered_scale_angle_ = ekf_angle.initial_scale_;
   ekf_angle.has_gyro_yaw_angle_init_ = false;
   ekf_angle.in_bounds_sample_count_ = 0;
@@ -420,18 +414,10 @@ void GyroBiasEstimator::update_angle_ekf(double yaw_ndt, EKFEstimateScaleAngleVa
   }
 
   // EKF update only if the angle difference is within tolerance
-  if (std::abs(yaw_ndt - ekf_angle.x_state_(0)) < angle_tolerance_eval) {
-    Eigen::Matrix<double, 1, 2> h_matrix;
-    h_matrix << 1, 0;
-    Eigen::Matrix<double, 1, 1> y;
-    y << yaw_ndt - ekf_angle.x_state_(0);
-    Eigen::Matrix<double, 1, 1> s_matrix =
-      h_matrix * ekf_angle.p_angle_ * h_matrix.transpose() + ekf_angle.r_angle_;
-    Eigen::Matrix<double, 2, 1> k_matrix =
-      ekf_angle.p_angle_ * h_matrix.transpose() * s_matrix.inverse();
-    ekf_angle.x_state_ = ekf_angle.x_state_ + k_matrix * y;
-    ekf_angle.estimated_scale_angle_ = ekf_angle.x_state_(1);
-    ekf_angle.p_angle_ = (Eigen::Matrix2d::Identity() - k_matrix * h_matrix) * ekf_angle.p_angle_;
+  if (
+    std::abs(yaw_ndt - ekf_angle.filter_.yaw().numerical_value_in(radian)) < angle_tolerance_eval) {
+    ekf_angle.filter_.update(yaw_ndt * radian);
+    ekf_angle.estimated_scale_angle_ = ekf_angle.filter_.scale().numerical_value_in(mp_units::one);
     // Update filtered scale if initial value was in bounds
     if (ekf_angle.filter_initialized_) {
       ekf_angle.filtered_scale_angle_ = alpha_ * ekf_angle.filtered_scale_angle_ +
@@ -489,19 +475,16 @@ void GyroBiasEstimator::update_rate_ekf(
     // Keep the buffer size fixed
     rate_pose_buff_.erase(rate_pose_buff_.begin());
 
-    auto h = avg_rate_pose_;
     // To avoid confusion with the bias sign we remove the bias from the gyro rate directly
-    auto y = (avg_rate_gyro_ - gyro_bias_not_rotated_.value().z) -
-             (ekf_rate_state.estimated_scale_rate_ * avg_rate_pose_);
-    auto s = h * ekf_rate_state.p_ * h + ekf_rate_state.r_;
-    auto k = ekf_rate_state.p_ * h / s;
-
-    ekf_rate_state.estimated_scale_rate_ = ekf_rate_state.estimated_scale_rate_ + k * y;
-    ekf_rate_state.p_ = (1 - k * h) * ekf_rate_state.p_;
+    ekf_rate_state.filter_.update(
+      avg_rate_pose_ * (radian / second),
+      (avg_rate_gyro_ - gyro_bias_not_rotated_.value().z) * (radian / second));
+    const double estimated_scale_rate =
+      ekf_rate_state.filter_.scale().numerical_value_in(mp_units::one);
 
     // Initialize the slow phase after the first samples
     if (!ekf_rate_state.filtered_scale_initialized_) {
-      estimated_scale_buff_.push_back(ekf_rate_state.estimated_scale_rate_);
+      estimated_scale_buff_.push_back(estimated_scale_rate);
       if (estimated_scale_buff_.size() > static_cast<size_t>(ekf_rate_state.samples_to_init_)) {
         double average_est_scale =
           std::accumulate(estimated_scale_buff_.begin(), estimated_scale_buff_.end(), 0.0) /
@@ -510,9 +493,10 @@ void GyroBiasEstimator::update_rate_ekf(
         estimated_scale_buff_.clear();
         // Update parameters
         ekf_rate_state.max_variance_ = ekf_rate_state.variance_p_after_;
-        ekf_rate_state.r_ =
-          ekf_rate_state.measurement_noise_r_after_ * ekf_rate_state.measurement_noise_r_after_;
-        ekf_rate_state.q_ = ekf_rate_state.process_noise_q_after_;
+        ekf_rate_state.filter_.set_measurement_noise(
+          ekf_rate_state.measurement_noise_r_after_ * (radian / second));
+        ekf_rate_state.filter_.set_process_noise(
+          ekf_rate_state.process_noise_q_after_ * mp_units::one);
         ekf_rate_state.filtered_scale_initialized_ = true;
       }
     }
@@ -538,12 +522,12 @@ void GyroBiasEstimator::update_rate_ekf(
     // only after the angle EKF initialized successfully
     if (ekf_angle_.filter_initialized_) {
       if (
-        ekf_rate_state.estimated_scale_rate_ >=
+        estimated_scale_rate >=
           ekf_rate_state.filtered_scale_rate_ * (1 - percentage_scale_rate_allow_correct_) &&
-        ekf_rate_state.estimated_scale_rate_ <=
+        estimated_scale_rate <=
           ekf_rate_state.filtered_scale_rate_ * (1 + percentage_scale_rate_allow_correct_)) {
-        ekf_rate_state.filtered_scale_rate_ = alpha_ * ekf_rate_state.filtered_scale_rate_ +
-                                              (1 - alpha_) * ekf_rate_state.estimated_scale_rate_;
+        ekf_rate_state.filtered_scale_rate_ =
+          alpha_ * ekf_rate_state.filtered_scale_rate_ + (1 - alpha_) * estimated_scale_rate;
         ekf_rate_state.n_big_changes_detected_ = 0;
       } else {
         ekf_rate_state.n_big_changes_detected_++;
@@ -631,7 +615,7 @@ void GyroBiasEstimator::estimate_scale_gyro(
 
   // Initialize EKF with yaw if first time
   if (!ekf_angle_.has_gyro_yaw_angle_init_) {
-    ekf_angle_.x_state_(0) = yaw_ndt;
+    ekf_angle_.filter_.set_yaw(yaw_ndt * radian);
     gyro_yaw_angle_ = yaw_ndt;
     previous_quat_ndt_ = quat;
     ekf_angle_.has_gyro_yaw_angle_init_ = true;
@@ -813,8 +797,12 @@ void GyroBiasEstimator::update_diagnostics(diagnostic_updater::DiagnosticStatusW
     stat.add("ndt_yaw_rate_", f(ndt_yaw_rate_));
   }
 
-  stat.add("covariance_rate_estimation", f(ekf_rate_.p_ * 1e10));
-  stat.add("covariance_angle_estimation", f(ekf_angle_.p_angle_(1, 1) * 1e10));
+  stat.add(
+    "covariance_rate_estimation",
+    f(ekf_rate_.filter_.variance().numerical_value_in(mp_units::one) * 1e10));
+  stat.add(
+    "covariance_angle_estimation",
+    f(ekf_angle_.filter_.scale_variance().numerical_value_in(mp_units::one) * 1e10));
 }
 
 }  // namespace autoware::imu_corrector

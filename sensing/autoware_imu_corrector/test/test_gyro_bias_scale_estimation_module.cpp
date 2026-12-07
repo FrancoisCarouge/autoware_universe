@@ -14,12 +14,12 @@
 
 #include "autoware/imu_corrector/gyro_bias_estimator.hpp"
 
-#include <Eigen/Dense>
 #include <rclcpp/rclcpp.hpp>
 
 #include <gtest/gtest.h>
 
 #include <iostream>
+#include <limits>
 
 namespace autoware::imu_corrector
 {
@@ -150,13 +150,13 @@ TEST_F(GyroBiasEstimatorTest, ShouldSkipUpdateReturnsFalseWhenRateHigh)
 TEST_F(GyroBiasEstimatorTest, PositiveAngleEKFConvergence)
 {
   GyroBiasEstimator::EKFEstimateScaleAngleVars ekf_angle{};
-  ekf_angle.x_state_ << Eigen::Vector2d(1.02, 1.00);
+  using mp_units::si::radian;
   ekf_angle.max_variance_p_angle_ = 5e-8;
   ekf_angle.min_covariance_angle_ = 1e-6;
-  ekf_angle.p_angle_ << ekf_angle.max_variance_p_angle_, 0, 0, ekf_angle.max_variance_p_angle_;
-  ekf_angle.q_angle_ << 0, 0, 0, 4e-11;
   double noise = 0.0005;
-  ekf_angle.r_angle_ << noise * noise;
+  ekf_angle.filter_.reset(
+    1.02 * radian, 1.00 * mp_units::one, ekf_angle.max_variance_p_angle_, 0.0 * radian * radian,
+    4e-11 * mp_units::one, noise * radian);
   ekf_angle.estimated_scale_angle_ = 1.0;
   ekf_angle.filtered_scale_angle_ = 1.0;
   ekf_angle.decay_coefficient_ = 0.99999998;
@@ -169,32 +169,33 @@ TEST_F(GyroBiasEstimatorTest, PositiveAngleEKFConvergence)
 
   for (int i = 0; i < n_iter; ++i) {
     angle_gyro = factor_scale * true_yaw;
-    ekf_angle.x_state_(0) = angle_gyro;
-    ekf_angle.x_state_(1) = (ekf_angle.x_state_(1) * ekf_angle.decay_coefficient_);
-    Eigen::Matrix2d f_matrix;
-    f_matrix << 1, gyro_rate, 0, ekf_angle.decay_coefficient_;
-    ekf_angle.p_angle_ = f_matrix * ekf_angle.p_angle_ * f_matrix.transpose() + ekf_angle.q_angle_;
+    // The process noise always added: no variance limit
+    ekf_angle.filter_.predict(
+      angle_gyro * radian, ekf_angle.filter_.scale() * ekf_angle.decay_coefficient_,
+      gyro_rate * radian, ekf_angle.decay_coefficient_ * mp_units::one,
+      std::numeric_limits<double>::infinity());
     if (i % 2 == 0) {
       module_.update_angle_ekf(true_yaw, ekf_angle);
       angle_gyro = true_yaw;
     }
   }
-  std::cout << " Converged: " << 1 / ekf_angle.x_state_(1) << std::endl;
+  std::cout << " Converged: " << 1 / ekf_angle.filter_.scale().numerical_value_in(mp_units::one)
+            << std::endl;
 
   // After many iterations, the state should converge to true_yaw
-  EXPECT_NEAR(1 / ekf_angle.x_state_(1), factor_scale, 7e-3);
+  EXPECT_NEAR(1 / ekf_angle.filter_.scale().numerical_value_in(mp_units::one), factor_scale, 7e-3);
 }
 
 TEST_F(GyroBiasEstimatorTest, NegativeAngleEKFConvergence)
 {
   GyroBiasEstimator::EKFEstimateScaleAngleVars ekf_angle{};
-  ekf_angle.x_state_ << Eigen::Vector2d(1.02, 1.00);
+  using mp_units::si::radian;
   ekf_angle.max_variance_p_angle_ = 5e-8;
   ekf_angle.min_covariance_angle_ = 1e-6;
-  ekf_angle.p_angle_ << ekf_angle.max_variance_p_angle_, 0, 0, ekf_angle.max_variance_p_angle_;
-  ekf_angle.q_angle_ << 0, 0, 0, 4e-11;
   double noise = 0.0005;
-  ekf_angle.r_angle_ << noise * noise;
+  ekf_angle.filter_.reset(
+    1.02 * radian, 1.00 * mp_units::one, ekf_angle.max_variance_p_angle_, 0.0 * radian * radian,
+    4e-11 * mp_units::one, noise * radian);
   ekf_angle.estimated_scale_angle_ = 1.0;
   ekf_angle.filtered_scale_angle_ = 1.0;
   ekf_angle.decay_coefficient_ = 0.99999998;
@@ -207,19 +208,20 @@ TEST_F(GyroBiasEstimatorTest, NegativeAngleEKFConvergence)
 
   for (int i = 0; i < n_iter; ++i) {
     angle_gyro = factor_scale * true_yaw;
-    ekf_angle.x_state_(0) = angle_gyro;
-    ekf_angle.x_state_(1) = (ekf_angle.x_state_(1) * ekf_angle.decay_coefficient_);
-    Eigen::Matrix2d f_matrix;
-    f_matrix << 1, gyro_rate, 0, ekf_angle.decay_coefficient_;
-    ekf_angle.p_angle_ = f_matrix * ekf_angle.p_angle_ * f_matrix.transpose() + ekf_angle.q_angle_;
+    // The process noise always added: no variance limit
+    ekf_angle.filter_.predict(
+      angle_gyro * radian, ekf_angle.filter_.scale() * ekf_angle.decay_coefficient_,
+      gyro_rate * radian, ekf_angle.decay_coefficient_ * mp_units::one,
+      std::numeric_limits<double>::infinity());
     if (i % 2 == 0) {
       module_.update_angle_ekf(true_yaw, ekf_angle);
       angle_gyro = true_yaw;
     }
   }
-  std::cout << " Converged: " << 1 / ekf_angle.x_state_(1) << std::endl;
+  std::cout << " Converged: " << 1 / ekf_angle.filter_.scale().numerical_value_in(mp_units::one)
+            << std::endl;
 
   // After many iterations, the state should converge to true_yaw
-  EXPECT_NEAR(1 / ekf_angle.x_state_(1), factor_scale, 7e-3);
+  EXPECT_NEAR(1 / ekf_angle.filter_.scale().numerical_value_in(mp_units::one), factor_scale, 7e-3);
 }
 }  // namespace autoware::imu_corrector
