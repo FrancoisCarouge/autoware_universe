@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.8)
 project(autoware_radar_object_tracker)
 
 find_package(autoware_cmake REQUIRED)
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 autoware_package()
 
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_CXX_COMPILER_ID MATCHES "Clang")

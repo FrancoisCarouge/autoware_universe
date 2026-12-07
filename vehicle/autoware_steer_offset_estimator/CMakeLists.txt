@@ -2,6 +2,8 @@ cmake_minimum_required(VERSION 3.14)
 project(autoware_steer_offset_estimator)
 
 find_package(autoware_cmake REQUIRED)
+set(CMAKE_CXX_STANDARD 26)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 autoware_package()
 
 ament_auto_find_build_dependencies()
