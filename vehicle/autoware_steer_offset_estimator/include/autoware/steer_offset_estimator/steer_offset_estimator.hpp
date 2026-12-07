@@ -15,6 +15,7 @@
 #ifndef AUTOWARE__STEER_OFFSET_ESTIMATOR__STEER_OFFSET_ESTIMATOR_HPP_
 #define AUTOWARE__STEER_OFFSET_ESTIMATOR__STEER_OFFSET_ESTIMATOR_HPP_
 
+#include "autoware/steer_offset_estimator/offset_filter.hpp"
 #include "autoware/steer_offset_estimator/structs.hpp"
 
 #include <rclcpp/time.hpp>
@@ -82,8 +83,7 @@ public:
 
 private:
   SteerOffsetEstimatorParameters params_;  ///< Estimator parameters
-  double estimated_offset_;                ///< Current estimated offset [rad]
-  double covariance_;                      ///< Current estimation covariance
+  offset_filter::Filter filter_;           ///< Offset [rad] and its covariance [rad^2]
 
   /**
    * @brief Calculate current twist info from consecutive pose data

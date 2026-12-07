@@ -35,8 +35,7 @@ namespace autoware::steer_offset_estimator
 
 SteerOffsetEstimator::SteerOffsetEstimator(const SteerOffsetEstimatorParameters & parameters)
 : params_(parameters),
-  estimated_offset_(parameters.initial_offset),
-  covariance_(parameters.initial_covariance)
+  filter_(offset_filter::make_filter(parameters.initial_offset, parameters.initial_covariance))
 {
 }
 
@@ -180,41 +179,43 @@ std::optional<SteeringInfo> SteerOffsetEstimator::get_steering_at_timestamp(
 SteerOffsetEstimationUpdated SteerOffsetEstimator::estimate_offset(
   const double velocity, const double angular_velocity, const double steering_angle)
 {
+  using mp_units::si::metre;
+  using mp_units::si::radian;
+  using mp_units::si::second;
+  using offset_filter::OffsetVariance;
+  using offset_filter::Regressor;
+  using offset_filter::YawRate;
+  using offset_filter::YawRateVariance;
+
   // 1) Regressor and measurement for the regression model y = phi * theta + noise
-  const double phi = velocity / params_.wheel_base;          // regressor
-  const double y = angular_velocity - phi * steering_angle;  // measurement for regression
+  const Regressor phi{velocity * (metre / second) / (params_.wheel_base * metre)};
+  const YawRate y{angular_velocity * (radian / second) - phi * (steering_angle * radian)};
 
   // 2) Time update (process model): theta_k = theta_{k-1} + w,  w ~ N(0, Q)
-  //    This inflates the PRIOR covariance to allow parameter drift.
-  const double Q = params_.process_noise_covariance;  // NOLINT
-  const double P_prior = covariance_ + Q;             // prior covariance // NOLINT
+  filter_.q(OffsetVariance{params_.process_noise_covariance * radian * radian});
+  filter_.predict();
 
-  // 3) Measurement update: compute denominator with PRIOR covariance
-  //    denom = R + phi^2 * P_prior
-  const double denom =
-    std::max(params_.measurement_noise_covariance + phi * phi * P_prior, params_.denominator_floor);
+  // 3) Measurement update: the innovation variance R + phi^2 * P_prior floored,
+  //    as the original, through the output uncertainty
+  const auto innovation_floor = params_.denominator_floor * (radian * radian / (second * second));
+  const auto spread = phi * phi * filter_.p();
+  filter_.r(
+    std::max(
+      YawRateVariance{params_.measurement_noise_covariance * (radian * radian / (second * second))},
+      YawRateVariance{innovation_floor - spread}));
+  filter_.update(phi, y);
 
-  // 4) Kalman-like gain using PRIOR covariance
-  const double K = (P_prior * phi) / denom;  // NOLINT
-
-  // 5) Innovation (residual) and parameter update
-  const double residual = y - phi * estimated_offset_;   // r = y - phi * theta_{k-1}
-  estimated_offset_ = estimated_offset_ + K * residual;  // theta_k
-
-  // 6) Covariance update (scalar Joseph form)
-  //    P_k = P_prior - (P_prior * phi^2 * P_prior) / denom = (1 - K*phi) * P_prior
-  const double P_new =  // NOLINT
-    std::max(P_prior - (P_prior * phi * phi * P_prior) / denom, params_.covariance_floor);
-  covariance_ = P_new;
+  // 4) Covariance floor
+  filter_.p(std::max(filter_.p(), OffsetVariance{params_.covariance_floor * radian * radian}));
 
   SteerOffsetEstimationUpdated updated_result;
-  updated_result.offset = estimated_offset_;
-  updated_result.covariance = covariance_;
+  updated_result.offset = filter_.x().numerical_value_in(radian);
+  updated_result.covariance = filter_.p().numerical_value_in(radian * radian);
   updated_result.velocity = velocity;
   updated_result.angular_velocity = angular_velocity;
   updated_result.steering_angle = steering_angle;
-  updated_result.kalman_gain = K;
-  updated_result.residual = residual;
+  updated_result.kalman_gain = filter_.k().numerical_value_in(second);
+  updated_result.residual = filter_.y().numerical_value_in(radian / second);
   return updated_result;
 }
 
