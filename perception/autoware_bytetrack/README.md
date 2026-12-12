@@ -26,7 +26,9 @@ Original codes use the `top-left-corner` and `aspect ratio` and `size` as the st
 This is sometimes unstable because the aspect ratio can be changed by the occlusion.
 So, we use the `top-left` and `size` as the state vector.
 
-Kalman filter settings can be controlled by the parameters in `config/bytetrack_node.param.yaml`.
+Kalman filter settings can be controlled by the parameters in `config/kalman_filter.param.yaml`.
+
+The filter is a typed Kalman filter ([Kalman](https://github.com/FrancoisCarouge/Kalman) over [TypedLinearAlgebra](https://github.com/FrancoisCarouge/TypedLinearAlgebra) and [mp-units](https://github.com/mpusz/mp-units)) of fixed size: its state is the box, top-left corner and size in pixels, and their rates in pixels per second, horizontal and vertical counts of distinct kinds. `dim_x` and `dim_z` must be 8 and 4: other values are rejected when the parameters are loaded.
 
 ## Inputs / Outputs
 

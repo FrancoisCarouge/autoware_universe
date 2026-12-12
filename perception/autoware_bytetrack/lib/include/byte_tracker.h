@@ -98,5 +98,4 @@ private:
   std::vector<STrack> tracked_stracks;
   std::vector<STrack> lost_stracks;
   std::vector<STrack> removed_stracks;
-  KalmanFilter kalman_filter;
 };

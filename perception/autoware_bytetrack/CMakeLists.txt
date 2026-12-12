@@ -12,6 +12,11 @@ if(OpenMP_FOUND)
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OpenMP_CXX_FLAGS}")
 endif()
 find_package(Boost REQUIRED)
+# The typed Kalman filter: Kalman, TypedLinearAlgebra, SparseLinearAlgebra, mp-units
+find_package(fcarouge-kalman REQUIRED)
+find_package(fcarouge-typed-linear-algebra REQUIRED)
+find_package(fcarouge-sparse-linear-algebra REQUIRED)
+find_package(mp-units REQUIRED)
 
 #
 # Core library
@@ -30,7 +35,10 @@ target_include_directories(${PROJECT_NAME}_lib
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(${PROJECT_NAME}_lib
-  Eigen3::Eigen
+  fcarouge-kalman::kalman
+  fcarouge-typed-linear-algebra::tlinalg
+  fcarouge-sparse-linear-algebra::slinalg
+  mp-units::mp-units
   yaml-cpp
 )
 
@@ -91,6 +99,12 @@ rclcpp_components_register_node(${PROJECT_NAME}_visualizer
   PLUGIN "autoware::bytetrack::ByteTrackVisualizerNode"
   EXECUTABLE bytetrack_visualizer_node_exe
 )
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_${PROJECT_NAME}_strack test/test_strack.cpp)
+  target_link_libraries(test_${PROJECT_NAME}_strack ${PROJECT_NAME}_lib)
+endif()
 
 ament_auto_package(INSTALL_TO_SHARE
   launch

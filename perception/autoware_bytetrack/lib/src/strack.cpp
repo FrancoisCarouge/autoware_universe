@@ -46,8 +46,11 @@
 
 #include <algorithm>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <vector>
+
+namespace typed = autoware::bytetrack::typed;
 
 // init static variable
 bool STrack::_parameters_loaded = false;
@@ -93,22 +96,20 @@ void STrack::init_kalman_filter()
   // assert parameter is loaded
   assert(_parameters_loaded);
 
-  // init kalman filter state
-  Eigen::MatrixXd X0 = Eigen::MatrixXd::Zero(_kf_parameters.dim_x, 1);
-  Eigen::MatrixXd P0 = Eigen::MatrixXd::Zero(_kf_parameters.dim_x, _kf_parameters.dim_x);
-  X0(IDX::X1) = this->original_tlwh[0];
-  X0(IDX::Y1) = this->original_tlwh[1];
-  X0(IDX::X2) = this->original_tlwh[2];
-  X0(IDX::Y2) = this->original_tlwh[3];
-  P0(IDX::X1, IDX::X1) = _kf_parameters.p0_cov_x;
-  P0(IDX::Y1, IDX::Y1) = _kf_parameters.p0_cov_y;
-  P0(IDX::X2, IDX::X2) = _kf_parameters.p0_cov_x;
-  P0(IDX::Y2, IDX::Y2) = _kf_parameters.p0_cov_y;
-  P0(IDX::VX1, IDX::VX1) = _kf_parameters.p0_cov_vx;
-  P0(IDX::VY1, IDX::VY1) = _kf_parameters.p0_cov_vy;
-  P0(IDX::VX2, IDX::VX2) = _kf_parameters.p0_cov_vx;
-  P0(IDX::VY2, IDX::VY2) = _kf_parameters.p0_cov_vy;
-  this->kalman_filter_.init(X0, P0);
+  // init kalman filter state: the box at rest, and the constant covariances
+  typed::State X0{};
+  typed::set<IDX::X1>(X0, this->original_tlwh[0]);
+  typed::set<IDX::Y1>(X0, this->original_tlwh[1]);
+  typed::set<IDX::X2>(X0, this->original_tlwh[2]);
+  typed::set<IDX::Y2>(X0, this->original_tlwh[3]);
+  const auto & k = _kf_parameters;
+  const auto P0 = typed::diagonal<typed::StateCovariance>(
+    k.p0_cov_x, k.p0_cov_y, k.p0_cov_x, k.p0_cov_y, k.p0_cov_vx, k.p0_cov_vy, k.p0_cov_vx,
+    k.p0_cov_vy);
+  const auto Q = typed::diagonal<typed::StateCovariance>(
+    k.q_cov_x, k.q_cov_y, k.q_cov_x, k.q_cov_y, k.q_cov_vx, k.q_cov_vy, k.q_cov_vx, k.q_cov_vy);
+  const auto R = typed::diagonal<typed::BoxCovariance>(k.r_cov_x, k.r_cov_y, k.r_cov_x, k.r_cov_y);
+  this->kalman_filter_.init(X0, P0, Q, R);
 }
 
 /** init a tracklet */
@@ -132,8 +133,11 @@ void STrack::activate(int frame_id)
 void STrack::re_activate(STrack & new_track, int frame_id, bool new_id)
 {
   // TODO(me): write kf update
-  Eigen::MatrixXd measurement = Eigen::MatrixXd::Zero(_kf_parameters.dim_z, 1);
-  measurement << new_track.tlwh[0], new_track.tlwh[1], new_track.tlwh[2], new_track.tlwh[3];
+  typed::Box measurement{};
+  typed::set<IDX::X1>(measurement, new_track.tlwh[0]);
+  typed::set<IDX::Y1>(measurement, new_track.tlwh[1]);
+  typed::set<IDX::X2>(measurement, new_track.tlwh[2]);
+  typed::set<IDX::Y2>(measurement, new_track.tlwh[3]);
   update_kalman_filter(measurement);
 
   reflect_state();
@@ -159,8 +163,11 @@ void STrack::update(STrack & new_track, int frame_id, double classification_deca
 
   // update
   // TODO(me): write update
-  Eigen::MatrixXd measurement = Eigen::MatrixXd::Zero(_kf_parameters.dim_z, 1);
-  measurement << new_track.tlwh[0], new_track.tlwh[1], new_track.tlwh[2], new_track.tlwh[3];
+  typed::Box measurement{};
+  typed::set<IDX::X1>(measurement, new_track.tlwh[0]);
+  typed::set<IDX::Y1>(measurement, new_track.tlwh[1]);
+  typed::set<IDX::X2>(measurement, new_track.tlwh[2]);
+  typed::set<IDX::Y2>(measurement, new_track.tlwh[3]);
   update_kalman_filter(measurement);
 
   reflect_state();
@@ -205,12 +212,11 @@ void STrack::static_tlwh()
     return;
   }
   // put kf state to tlwh
-  Eigen::MatrixXd X = Eigen::MatrixXd::Zero(_kf_parameters.dim_x, 1);
-  this->kalman_filter_.getX(X);
-  tlwh[0] = X(IDX::X1);
-  tlwh[1] = X(IDX::Y1);
-  tlwh[2] = X(IDX::X2);
-  tlwh[3] = X(IDX::Y2);
+  const typed::State & X = this->kalman_filter_.x();
+  tlwh[0] = typed::get<IDX::X1>(X);
+  tlwh[1] = typed::get<IDX::Y1>(X);
+  tlwh[2] = typed::get<IDX::X2>(X);
+  tlwh[3] = typed::get<IDX::Y2>(X);
 }
 
 void STrack::static_tlbr()
@@ -278,27 +284,13 @@ void STrack::multi_predict(std::vector<STrack *> & stracks)
   }
 }
 
-void STrack::update_kalman_filter(const Eigen::MatrixXd & measurement)
+void STrack::update_kalman_filter(const typed::Box & measurement)
 {
   // assert parameter is loaded
   assert(_parameters_loaded);
 
-  // get C matrix
-  Eigen::MatrixXd C = Eigen::MatrixXd::Zero(_kf_parameters.dim_z, _kf_parameters.dim_x);
-  C(IDX::X1, IDX::X1) = 1;
-  C(IDX::Y1, IDX::Y1) = 1;
-  C(IDX::X2, IDX::X2) = 1;
-  C(IDX::Y2, IDX::Y2) = 1;
-
-  // get R matrix
-  Eigen::MatrixXd R = Eigen::MatrixXd::Zero(_kf_parameters.dim_z, _kf_parameters.dim_z);
-  R(IDX::X1, IDX::X1) = _kf_parameters.r_cov_x;
-  R(IDX::Y1, IDX::Y1) = _kf_parameters.r_cov_y;
-  R(IDX::X2, IDX::X2) = _kf_parameters.r_cov_x;
-  R(IDX::Y2, IDX::Y2) = _kf_parameters.r_cov_y;
-
-  // update
-  if (!this->kalman_filter_.update(measurement, C, R)) {
+  // update: the box observed, with the constant measurement noise
+  if (!this->kalman_filter_.update(measurement)) {
     std::cerr << "Cannot update" << std::endl;
   }
 }
@@ -311,46 +303,21 @@ void STrack::predict(const int frame_id)
     return;
   }
 
-  // else do prediction
-  float time_elapsed = _kf_parameters.dt * (frame_id - this->frame_id);
-  // A matrix
-  Eigen::MatrixXd A = Eigen::MatrixXd::Identity(_kf_parameters.dim_x, _kf_parameters.dim_x);
-  A(IDX::X1, IDX::VX1) = time_elapsed;
-  A(IDX::Y1, IDX::VY1) = time_elapsed;
-  A(IDX::X2, IDX::VX2) = time_elapsed;
-  A(IDX::Y2, IDX::VY2) = time_elapsed;
-
-  // u and B matrix
-  Eigen::MatrixXd u = Eigen::MatrixXd::Zero(_kf_parameters.dim_x, 1);
-  Eigen::MatrixXd B = Eigen::MatrixXd::Zero(_kf_parameters.dim_x, _kf_parameters.dim_x);
-
-  // get P_t
-  Eigen::MatrixXd P_t = Eigen::MatrixXd::Zero(_kf_parameters.dim_x, _kf_parameters.dim_x);
-  this->kalman_filter_.getP(P_t);
-
-  // Q matrix
-  Eigen::MatrixXd Q = Eigen::MatrixXd::Zero(_kf_parameters.dim_x, _kf_parameters.dim_x);
-  Q(IDX::X1, IDX::X1) = _kf_parameters.q_cov_x;
-  Q(IDX::Y1, IDX::Y1) = _kf_parameters.q_cov_y;
-  Q(IDX::VX1, IDX::VX1) = _kf_parameters.q_cov_vx;
-  Q(IDX::VY1, IDX::VY1) = _kf_parameters.q_cov_vy;
-  Q(IDX::X2, IDX::X2) = _kf_parameters.q_cov_x;
-  Q(IDX::Y2, IDX::Y2) = _kf_parameters.q_cov_y;
-  Q(IDX::VX2, IDX::VX2) = _kf_parameters.q_cov_vx;
-  Q(IDX::VY2, IDX::VY2) = _kf_parameters.q_cov_vy;
-
-  // prediction
-  if (!this->kalman_filter_.predict(u, A, B, Q)) {
-    std::cerr << "Cannot predict" << std::endl;
-  }
+  // else do prediction, with the constant process noise
+  const float time_elapsed = _kf_parameters.dt * (frame_id - this->frame_id);
+  this->kalman_filter_.predict(typed::Duration{time_elapsed * mp_units::si::second});
 }
 
 void STrack::load_parameters(const std::string & path)
 {
   YAML::Node config = YAML::LoadFile(path);
   // initialize ekf params
-  _kf_parameters.dim_x = config["dim_x"].as<int>();
-  _kf_parameters.dim_z = config["dim_z"].as<int>();
+  // the filter's sizes are fixed: the box and its rates of change, observed
+  // as the box
+  if (config["dim_x"].as<int>() != 8 || config["dim_z"].as<int>() != 4) {
+    throw std::invalid_argument(
+      "autoware_bytetrack: the Kalman filter has 8 states and 4 outputs, dim_x: 8 and dim_z: 4");
+  }
   _kf_parameters.q_cov_x = config["q_cov_x"].as<float>();
   _kf_parameters.q_cov_y = config["q_cov_y"].as<float>();
   _kf_parameters.q_cov_vx = config["q_cov_vx"].as<float>();

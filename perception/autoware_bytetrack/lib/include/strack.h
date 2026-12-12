@@ -38,7 +38,8 @@
 
 #pragma once
 
-#include <autoware/kalman_filter/kalman_filter.hpp>
+#include "box_filter.h"
+
 #include <opencv2/opencv.hpp>
 
 #include <boost/uuid/uuid.hpp>
@@ -47,8 +48,6 @@
 #include <vector>
 
 enum TrackState { New = 0, Tracked, Lost, Removed };
-
-using autoware::kalman_filter::KalmanFilter;
 
 /** manage one tracklet*/
 class STrack
@@ -68,7 +67,7 @@ public:
   int next_id();
   int end_frame();
   void init_kalman_filter();
-  void update_kalman_filter(const Eigen::MatrixXd & measurement);
+  void update_kalman_filter(const autoware::bytetrack::typed::Box & measurement);
   void reflect_state();
 
   void activate(int frame_id);
@@ -96,12 +95,9 @@ public:
   int label;
 
 private:
-  KalmanFilter kalman_filter_;
+  autoware::bytetrack::typed::BoxFilter kalman_filter_;
   struct KfParams
   {
-    // dimension
-    char dim_x = 8;
-    char dim_z = 4;
     // system noise
     float q_cov_x;
     float q_cov_y;
