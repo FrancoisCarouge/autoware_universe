@@ -15,16 +15,26 @@
 #ifndef AUTOWARE_RADAR_OBJECT_TRACKER__TRACKER__MODEL__CONSTANT_TURN_RATE_MOTION_TRACKER_HPP_
 #define AUTOWARE_RADAR_OBJECT_TRACKER__TRACKER__MODEL__CONSTANT_TURN_RATE_MOTION_TRACKER_HPP_
 
-#include "autoware/kalman_filter/kalman_filter.hpp"
 #include "autoware_radar_object_tracker/tracker/model/tracker_base.hpp"
+#include "autoware_radar_object_tracker/tracker/model/typed_kalman_filter.hpp"
 
 #include <string>
 namespace autoware::radar_object_tracker
 {
 using Label = autoware_perception_msgs::msg::ObjectClassification;
-using autoware::kalman_filter::KalmanFilter;
 class ConstantTurnRateMotionTracker : public Tracker  // means constant turn rate motion tracker
 {
+public:
+  // The position in the map frame, the heading, the speed along it, and the yaw rate
+  using State =
+    typed::Vector<typed::Length, typed::Length, typed::Angle, typed::Speed, typed::AngularSpeed>;
+  using KalmanFilter = TypedKalmanFilter<State>;
+  // The measurements: the position, with the heading and the speed when they are trusted
+  using Position = typed::Vector<typed::Length, typed::Length>;
+  using PositionYaw = typed::Vector<typed::Length, typed::Length, typed::Angle>;
+  using PositionSpeed = typed::Vector<typed::Length, typed::Length, typed::Speed>;
+  using PositionYawSpeed = typed::Vector<typed::Length, typed::Length, typed::Angle, typed::Speed>;
+
 private:
   autoware_perception_msgs::msg::DetectedObject object_;
   rclcpp::Logger logger_;
@@ -36,8 +46,6 @@ private:
 
   struct EkfParams
   {
-    // dimension
-    char dim_x = 5;
     // system noise
     double q_cov_x;
     double q_cov_y;

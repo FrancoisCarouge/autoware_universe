@@ -25,9 +25,6 @@
 #include "autoware_utils_geometry/msg/covariance.hpp"
 #include "autoware_utils_math/unit_conversion.hpp"
 
-#include <Eigen/Core>
-#include <Eigen/Dense>
-#include <Eigen/Geometry>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <tf2/LinearMath/Matrix3x3.hpp>
 #include <tf2/LinearMath/Quaternion.hpp>
@@ -77,69 +74,38 @@ ConstantTurnRateMotionTracker::ConstantTurnRateMotionTracker(
   bounding_box_ = {0.5, 0.5, 1.7};
   cylinder_ = {0.3, 1.7};
 
-  // initialize X matrix and position
-  Eigen::MatrixXd X(ekf_params_.dim_x, 1);
-  X(IDX::X) = object.kinematics.pose_with_covariance.pose.position.x;
-  X(IDX::Y) = object.kinematics.pose_with_covariance.pose.position.y;
+  // initialize the state: the position, the heading, the speed along it
+  State X{};
+  typed::set<IDX::X>(X, object.kinematics.pose_with_covariance.pose.position.x);
+  typed::set<IDX::Y>(X, object.kinematics.pose_with_covariance.pose.position.y);
   const auto yaw = tf2::getYaw(object.kinematics.pose_with_covariance.pose.orientation);
   z_ = object.kinematics.pose_with_covariance.pose.position.z;
-  X(IDX::YAW) = yaw;
-  // radar object usually have twist
+  typed::set<IDX::YAW>(X, yaw);
+  // radar object usually have twist; the turn rate starts at zero
   if (object.kinematics.has_twist) {
-    const auto v = object.kinematics.twist_with_covariance.twist.linear.x;
-    X(IDX::VX) = v;
-  } else {
-    X(IDX::VX) = 0.0;
+    typed::set<IDX::VX>(X, object.kinematics.twist_with_covariance.twist.linear.x);
   }
-  // init turn rate
-  X(IDX::WZ) = 0.0;
 
-  // initialize P matrix
-  Eigen::MatrixXd P = Eigen::MatrixXd::Zero(ekf_params_.dim_x, ekf_params_.dim_x);
-
-  // create rotation matrix to rotate covariance matrix
-  const double cos_yaw = std::cos(yaw);
-  const double sin_yaw = std::sin(yaw);
-  // 2d rotation matrix
-  Eigen::Matrix2d R;
-  R << cos_yaw, -sin_yaw, sin_yaw, cos_yaw;
-
-  // covariance matrix in the target vehicle coordinate system
-  Eigen::Matrix2d P_xy_local;
-  P_xy_local << ekf_params_.p0_cov_x, 0.0, 0.0, ekf_params_.p0_cov_y;
-
-  // Rotated covariance matrix
-  // covariance is rotated by 2D rotation matrix R
-  // P′=R P RT
-  Eigen::Matrix2d P_xy, P_v_xy;
-
-  // Rotate the covariance matrix according to the vehicle yaw
-  // because p0_cov_x and y are in the vehicle coordinate system.
+  // initialize the covariance: the position block given in the target vehicle
+  // coordinate system and rotated by its yaw, P' = R P R^T
+  KalmanFilter::StateMat P{};
+  const typed::Block R = typed::rotation(yaw);
+  typed::Block P_xy_local{ekf_params_.p0_cov_x, 0.0, 0.0, ekf_params_.p0_cov_y};
   if (object.kinematics.has_position_covariance) {
-    P_xy_local << object.kinematics.pose_with_covariance.covariance[XYZRPY_COV_IDX::X_X],
-      object.kinematics.pose_with_covariance.covariance[XYZRPY_COV_IDX::X_Y],
-      object.kinematics.pose_with_covariance.covariance[XYZRPY_COV_IDX::Y_X],
-      object.kinematics.pose_with_covariance.covariance[XYZRPY_COV_IDX::Y_Y];
-    P_xy = R * P_xy_local * R.transpose();
-  } else {
-    // rotate
-    P_xy = R * P_xy_local * R.transpose();
+    const auto & covariance = object.kinematics.pose_with_covariance.covariance;
+    P_xy_local = {
+      covariance[XYZRPY_COV_IDX::X_X], covariance[XYZRPY_COV_IDX::X_Y],
+      covariance[XYZRPY_COV_IDX::Y_X], covariance[XYZRPY_COV_IDX::Y_Y]};
   }
-  // put value in P matrix
-  P.block<2, 2>(IDX::X, IDX::X) = P_xy;
+  typed::set_block<IDX::X, IDX::X>(P, typed::rotated(R, P_xy_local));
 
   // covariance often written in object frame
-  if (object.kinematics.has_twist_covariance) {
-    const auto vx_cov = object.kinematics.twist_with_covariance.covariance[XYZRPY_COV_IDX::X_X];
-    // const auto vy_cov =
-    // object.kinematics.twist_with_covariance.covariance[XYZRPY_COV_IDX::Y_Y];
-    P(IDX::VX, IDX::VX) = vx_cov;
-  } else {
-    P(IDX::VX, IDX::VX) = ekf_params_.p0_cov_vx;
-  }
-
-  P(IDX::YAW, IDX::YAW) = ekf_params_.p0_cov_yaw;
-  P(IDX::WZ, IDX::WZ) = ekf_params_.p0_cov_wz;
+  typed::set<IDX::VX, IDX::VX>(
+    P, object.kinematics.has_twist_covariance
+         ? object.kinematics.twist_with_covariance.covariance[XYZRPY_COV_IDX::X_X]
+         : ekf_params_.p0_cov_vx);
+  typed::set<IDX::YAW, IDX::YAW>(P, ekf_params_.p0_cov_yaw);
+  typed::set<IDX::WZ, IDX::WZ>(P, ekf_params_.p0_cov_wz);
 
   // init shape
   if (object.shape.type == autoware_perception_msgs::msg::Shape::BOUNDING_BOX) {
@@ -248,49 +214,37 @@ bool ConstantTurnRateMotionTracker::predict(const double dt, KalmanFilter & ekf)
   const double yaw_rate_coeff = assume_zero_yaw_rate_ ? 0.0 : 1.0;
 
   // X t
-  Eigen::MatrixXd X_t(ekf_params_.dim_x, 1);  // predicted state
-  ekf.getX(X_t);
-  const auto x = X_t(IDX::X);
-  const auto y = X_t(IDX::Y);
-  const auto yaw = X_t(IDX::YAW);
-  const auto vx = X_t(IDX::VX);
-  const auto wz = X_t(IDX::WZ);
+  const State & X_t = ekf.x();
+  const auto x = typed::get<IDX::X>(X_t);
+  const auto y = typed::get<IDX::Y>(X_t);
+  const auto yaw = typed::get<IDX::YAW>(X_t);
+  const auto vx = typed::get<IDX::VX>(X_t);
+  const auto wz = typed::get<IDX::WZ>(X_t);
 
   // X t+1
-  Eigen::MatrixXd X_next_t(ekf_params_.dim_x, 1);
-  X_next_t(IDX::X) = x + vx * std::cos(yaw) * dt;
-  X_next_t(IDX::Y) = y + vx * std::sin(yaw) * dt;
-  X_next_t(IDX::YAW) = yaw + wz * dt * yaw_rate_coeff;
-  X_next_t(IDX::VX) = vx;
-  X_next_t(IDX::WZ) = wz * yaw_rate_coeff;
+  State X_next_t{};
+  typed::set<IDX::X>(X_next_t, x + vx * std::cos(yaw) * dt);
+  typed::set<IDX::Y>(X_next_t, y + vx * std::sin(yaw) * dt);
+  typed::set<IDX::YAW>(X_next_t, yaw + wz * dt * yaw_rate_coeff);
+  typed::set<IDX::VX>(X_next_t, vx);
+  typed::set<IDX::WZ>(X_next_t, wz * yaw_rate_coeff);
 
   // A: state transition matrix
-  Eigen::MatrixXd A = Eigen::MatrixXd::Identity(ekf_params_.dim_x, ekf_params_.dim_x);
-  A(IDX::X, IDX::YAW) = -vx * std::sin(yaw) * dt;
-  A(IDX::Y, IDX::YAW) = vx * std::cos(yaw) * dt;
-  A(IDX::X, IDX::VX) = std::cos(yaw) * dt;
-  A(IDX::Y, IDX::VX) = std::sin(yaw) * dt;
-  A(IDX::YAW, IDX::WZ) = dt * yaw_rate_coeff;
+  KalmanFilter::ProcessMat A{typed::identity<KalmanFilter::ProcessMat>};
+  typed::set<IDX::X, IDX::YAW>(A, -vx * std::sin(yaw) * dt);
+  typed::set<IDX::Y, IDX::YAW>(A, vx * std::cos(yaw) * dt);
+  typed::set<IDX::X, IDX::VX>(A, std::cos(yaw) * dt);
+  typed::set<IDX::Y, IDX::VX>(A, std::sin(yaw) * dt);
+  typed::set<IDX::YAW, IDX::WZ>(A, dt * yaw_rate_coeff);
 
-  // Q: system noise
-  Eigen::MatrixXd Q = Eigen::MatrixXd::Zero(ekf_params_.dim_x, ekf_params_.dim_x);
-
-  // Rotate the covariance matrix according to the vehicle yaw
-  // because q_cov_x and y are in the vehicle coordinate system.
-  Eigen::MatrixXd Q_xy_local = Eigen::MatrixXd::Zero(2, 2);
-  Q_xy_local << ekf_params_.q_cov_x, 0.0, 0.0, ekf_params_.q_cov_y;
-  Eigen::MatrixXd R = Eigen::MatrixXd::Zero(2, 2);
-  R << cos(yaw), -sin(yaw), sin(yaw), cos(yaw);
-  Eigen::MatrixXd Q_xy_global = R * Q_xy_local * R.transpose();
-  Q.block<2, 2>(IDX::X, IDX::X) = Q_xy_global;
-
-  Q(IDX::YAW, IDX::YAW) = ekf_params_.q_cov_yaw;
-  Q(IDX::VX, IDX::VX) = ekf_params_.q_cov_vx;
-  Q(IDX::WZ, IDX::WZ) = ekf_params_.q_cov_wz;
-
-  // may be unused
-  Eigen::MatrixXd B = Eigen::MatrixXd::Zero(ekf_params_.dim_x, ekf_params_.dim_x);
-  Eigen::MatrixXd u = Eigen::MatrixXd::Zero(ekf_params_.dim_x, 1);
+  // Q: system noise, the position block rotated according to the vehicle yaw
+  // because q_cov_x and y are in the vehicle coordinate system
+  KalmanFilter::StateMat Q{};
+  typed::set_block<IDX::X, IDX::X>(
+    Q, typed::rotated(typed::rotation(yaw), {ekf_params_.q_cov_x, 0.0, 0.0, ekf_params_.q_cov_y}));
+  typed::set<IDX::YAW, IDX::YAW>(Q, ekf_params_.q_cov_yaw);
+  typed::set<IDX::VX, IDX::VX>(Q, ekf_params_.q_cov_vx);
+  typed::set<IDX::WZ, IDX::WZ>(Q, ekf_params_.q_cov_wz);
 
   // call kalman filter library
   if (!ekf.predict(X_next_t, A, Q)) {
@@ -316,149 +270,109 @@ bool ConstantTurnRateMotionTracker::measureWithPose(
   // - measurement covariance: R
 
   // get current state
-  Eigen::MatrixXd X(ekf_params_.dim_x, 1);
-  ekf_.getX(X);
-  const auto yaw_state = X(IDX::YAW);
+  const auto yaw_state = typed::get<IDX::YAW>(ekf_.x());
 
   // rotation matrix
-  Eigen::Matrix2d RotationYaw;
-  if (trust_yaw_input_) {
-    const auto yaw = tf2::getYaw(object.kinematics.pose_with_covariance.pose.orientation);
-    RotationYaw << std::cos(yaw), -std::sin(yaw), std::sin(yaw), std::cos(yaw);
-  } else {
-    RotationYaw << std::cos(yaw_state), -std::sin(yaw_state), std::sin(yaw_state),
-      std::cos(yaw_state);
-  }
+  const typed::Block RotationYaw = typed::rotation(
+    trust_yaw_input_ ? tf2::getYaw(object.kinematics.pose_with_covariance.pose.orientation)
+                     : yaw_state);
   const auto base_link_yaw = tf2::getYaw(self_transform.rotation);
-  Eigen::Matrix2d RotationBaseLink;
-  RotationBaseLink << std::cos(base_link_yaw), -std::sin(base_link_yaw), std::sin(base_link_yaw),
-    std::cos(base_link_yaw);
+  const typed::Block RotationBaseLink = typed::rotation(base_link_yaw);
 
   // depth from base_link to object
   const auto dx =
     object.kinematics.pose_with_covariance.pose.position.x - self_transform.translation.x;
   const auto dy =
     object.kinematics.pose_with_covariance.pose.position.y - self_transform.translation.y;
-  Eigen::Vector2d pose_diff_in_map(dx, dy);
-  Eigen::Vector2d pose_diff_in_base_link = RotationBaseLink * pose_diff_in_map;
-  const auto depth = abs(pose_diff_in_base_link(0));
+  const auto pose_diff_in_base_link = typed::rotated_vector(RotationBaseLink, {dx, dy});
+  const auto depth = std::abs(pose_diff_in_base_link[0]);
 
-  // gather matrices as vector
-  std::vector<Eigen::MatrixXd> C_list;
-  std::vector<Eigen::MatrixXd> Y_list;
-  std::vector<Eigen::MatrixXd> R_block_list;
-
-  // 1. add position measurement
-  const bool enable_position_measurement = true;  // assume position is always measured
-  if (enable_position_measurement) {
-    Eigen::MatrixXd Cxy = Eigen::MatrixXd::Zero(2, ekf_params_.dim_x);
-    Cxy(0, IDX::X) = 1;
-    Cxy(1, IDX::Y) = 1;
-    C_list.push_back(Cxy);
-
-    Eigen::MatrixXd Yxy = Eigen::MatrixXd::Zero(2, 1);
-    Yxy << object.kinematics.pose_with_covariance.pose.position.x,
-      object.kinematics.pose_with_covariance.pose.position.y;
-    Y_list.push_back(Yxy);
-
-    // covariance need to be rotated since it is in the vehicle coordinate system
-    Eigen::MatrixXd Rxy_local = Eigen::MatrixXd::Zero(2, 2);
-    if (!object.kinematics.has_position_covariance) {
-      // switch noise covariance in polar coordinate or cartesian coordinate
-      const auto r_cov_y = use_polar_coordinate_in_measurement_noise_
-                             ? depth * depth * ekf_params_.r_cov_x
-                             : ekf_params_.r_cov_y;
-      Rxy_local << ekf_params_.r_cov_x, 0, 0, r_cov_y;  // xy in base_link coordinate
-      R_block_list.push_back(RotationBaseLink * Rxy_local * RotationBaseLink.transpose());
-    } else {
-      Rxy_local << object.kinematics.pose_with_covariance.covariance[XYZRPY_COV_IDX::X_X],
-        object.kinematics.pose_with_covariance.covariance[XYZRPY_COV_IDX::X_Y],
-        object.kinematics.pose_with_covariance.covariance[XYZRPY_COV_IDX::Y_X],
-        object.kinematics.pose_with_covariance
-          .covariance[XYZRPY_COV_IDX::Y_Y];  // xy in vehicle coordinate
-      R_block_list.push_back(RotationYaw * Rxy_local * RotationYaw.transpose());
-    }
+  // 1. the position measurement, always available: its covariance need to be
+  // rotated since it is in the vehicle coordinate system
+  typed::Block R_xy;
+  if (!object.kinematics.has_position_covariance) {
+    // switch noise covariance in polar coordinate or cartesian coordinate
+    const auto r_cov_y = use_polar_coordinate_in_measurement_noise_
+                           ? depth * depth * ekf_params_.r_cov_x
+                           : ekf_params_.r_cov_y;
+    // xy in base_link coordinate
+    R_xy = typed::rotated(RotationBaseLink, {ekf_params_.r_cov_x, 0, 0, r_cov_y});
+  } else {
+    // xy in vehicle coordinate
+    const auto & covariance = object.kinematics.pose_with_covariance.covariance;
+    R_xy = typed::rotated(
+      RotationYaw, {covariance[XYZRPY_COV_IDX::X_X], covariance[XYZRPY_COV_IDX::X_Y],
+                    covariance[XYZRPY_COV_IDX::Y_X], covariance[XYZRPY_COV_IDX::Y_Y]});
   }
 
-  // 2. add yaw measurement
+  // 2. the yaw measurement, when the yaw is trusted and given, brought within a
+  // quarter turn of the state's
   const bool object_has_orientation = object.kinematics.orientation_availability >
                                       0;  // 0: not available, 1: sign unknown, 2: available
   const bool enable_yaw_measurement = trust_yaw_input_ && object_has_orientation;
-
-  if (enable_yaw_measurement) {
-    Eigen::MatrixXd C_yaw = Eigen::MatrixXd::Zero(1, ekf_params_.dim_x);
-    C_yaw(0, IDX::YAW) = 1;
-    C_list.push_back(C_yaw);
-
-    Eigen::MatrixXd Y_yaw = Eigen::MatrixXd::Zero(1, 1);
-    const auto yaw = [&] {
-      auto obj_yaw = autoware_utils_math::normalize_radian(
-        tf2::getYaw(object.kinematics.pose_with_covariance.pose.orientation));
-      while (M_PI_2 <= yaw_state - obj_yaw) {
-        obj_yaw = obj_yaw + M_PI;
-      }
-      while (M_PI_2 <= obj_yaw - yaw_state) {
-        obj_yaw = obj_yaw - M_PI;
-      }
-      return obj_yaw;
-    }();
-
-    Y_yaw << yaw;
-    Y_list.push_back(Y_yaw);
-
-    Eigen::MatrixXd R_yaw = Eigen::MatrixXd::Zero(1, 1);
-    R_yaw << ekf_params_.r_cov_yaw;
-    R_block_list.push_back(R_yaw);
-  }
-
-  // 3. add linear velocity measurement
-  const bool enable_velocity_measurement = object.kinematics.has_twist && trust_twist_input_;
-  if (enable_velocity_measurement) {
-    Eigen::MatrixXd C_vx = Eigen::MatrixXd::Zero(1, ekf_params_.dim_x);
-    C_vx(0, IDX::VX) = 1;
-    C_list.push_back(C_vx);
-
-    // measure absolute velocity
-    Eigen::MatrixXd Vx = Eigen::MatrixXd::Zero(1, 1);
-    Vx << object.kinematics.twist_with_covariance.twist.linear.x;
-    Y_list.push_back(Vx);
-
-    Eigen::MatrixXd R_vx = Eigen::MatrixXd::Zero(1, 1);
-    if (!object.kinematics.has_twist_covariance) {
-      R_vx << ekf_params_.r_cov_vx;
-    } else {
-      R_vx << object.kinematics.twist_with_covariance.covariance[XYZRPY_COV_IDX::X_X];
+  const auto measured_yaw = [&] {
+    auto obj_yaw = autoware_utils_math::normalize_radian(
+      tf2::getYaw(object.kinematics.pose_with_covariance.pose.orientation));
+    while (M_PI_2 <= yaw_state - obj_yaw) {
+      obj_yaw = obj_yaw + M_PI;
     }
-    R_block_list.push_back(R_vx);
+    while (M_PI_2 <= obj_yaw - yaw_state) {
+      obj_yaw = obj_yaw - M_PI;
+    }
+    return obj_yaw;
+  };
+
+  // 3. the absolute velocity measurement, when the twist is trusted
+  const bool enable_velocity_measurement = object.kinematics.has_twist && trust_twist_input_;
+  const auto r_cov_vx = object.kinematics.has_twist_covariance
+                          ? object.kinematics.twist_with_covariance.covariance[XYZRPY_COV_IDX::X_X]
+                          : ekf_params_.r_cov_vx;
+
+  // 4. EKF update by the measurements available: the position, then the yaw
+  // and the velocity if any
+  const auto update = [&]<typename Output, bool Yaw, bool Velocity>() {
+    Output Y{};
+    KalmanFilter::MeasModelMat<Output> C{};
+    KalmanFilter::MeasMat<Output> R{};
+    typed::set<0>(Y, object.kinematics.pose_with_covariance.pose.position.x);
+    typed::set<1>(Y, object.kinematics.pose_with_covariance.pose.position.y);
+    typed::set<0, IDX::X>(C, 1.0);
+    typed::set<1, IDX::Y>(C, 1.0);
+    typed::set_block<0, 0>(R, R_xy);
+    if constexpr (Yaw) {
+      typed::set<2>(Y, measured_yaw());
+      typed::set<2, IDX::YAW>(C, 1.0);
+      typed::set<2, 2>(R, ekf_params_.r_cov_yaw);
+    }
+    if constexpr (Velocity) {
+      constexpr std::size_t row = Yaw ? 3 : 2;
+      typed::set<row>(Y, object.kinematics.twist_with_covariance.twist.linear.x);
+      typed::set<row, IDX::VX>(C, 1.0);
+      typed::set<row, row>(R, r_cov_vx);
+    }
+    return ekf_.update(Y, C, R);
+  };
+  bool updated = false;
+  if (enable_yaw_measurement && enable_velocity_measurement) {
+    updated = update.template operator()<PositionYawSpeed, true, true>();
+  } else if (enable_yaw_measurement) {
+    updated = update.template operator()<PositionYaw, true, false>();
+  } else if (enable_velocity_measurement) {
+    updated = update.template operator()<PositionSpeed, false, true>();
+  } else {
+    updated = update.template operator()<Position, false, false>();
   }
-
-  // 4. sum up matrices
-  const auto row_number = std::accumulate(
-    C_list.begin(), C_list.end(), 0,
-    [](const auto & sum, const auto & C) { return sum + C.rows(); });
-  if (row_number == 0) {
-    RCLCPP_WARN(logger_, "No measurement is available");
-    return false;
-  }
-
-  // stacking matrices vertically or diagonally
-  const auto C = autoware::radar_object_tracker::utils::stackMatricesVertically(C_list);
-  const auto Y = autoware::radar_object_tracker::utils::stackMatricesVertically(Y_list);
-  const auto R = autoware::radar_object_tracker::utils::stackMatricesDiagonally(R_block_list);
-
-  // 4. EKF update
-  if (!ekf_.update(Y, C, R)) {
+  if (!updated) {
     RCLCPP_WARN(logger_, "Cannot update");
   }
 
   // 5. normalize: limit vx
   {
-    Eigen::MatrixXd X_t(ekf_params_.dim_x, 1);
-    Eigen::MatrixXd P_t(ekf_params_.dim_x, ekf_params_.dim_x);
-    ekf_.getX(X_t);
-    ekf_.getP(P_t);
-    if (!(-max_vx_ <= X_t(IDX::VX) && X_t(IDX::VX) <= max_vx_)) {
-      X_t(IDX::VX) = X_t(IDX::VX) < 0 ? -max_vx_ : max_vx_;
+    State X_t = ekf_.x();
+    const KalmanFilter::StateMat P_t = ekf_.p();
+    const auto vx = typed::get<IDX::VX>(X_t);
+    if (!(-max_vx_ <= vx && vx <= max_vx_)) {
+      typed::set<IDX::VX>(X_t, vx < 0 ? -max_vx_ : max_vx_);
     }
     ekf_.init(X_t, P_t);
   }
@@ -528,22 +442,18 @@ bool ConstantTurnRateMotionTracker::getTrackedObject(
   if (0.001 /*1msec*/ < dt) {
     predict(dt, tmp_ekf_for_no_update);
   }
-  Eigen::MatrixXd X_t(ekf_params_.dim_x, 1);                // predicted state
-  Eigen::MatrixXd P(ekf_params_.dim_x, ekf_params_.dim_x);  // predicted state
-  tmp_ekf_for_no_update.getX(X_t);
-  tmp_ekf_for_no_update.getP(P);
+  const State & X_t = tmp_ekf_for_no_update.x();                 // predicted state
+  const KalmanFilter::StateMat & P = tmp_ekf_for_no_update.p();  // predicted state
 
   auto & pose_with_cov = object.kinematics.pose_with_covariance;
   auto & twist_with_cov = object.kinematics.twist_with_covariance;
   // rotation matrix with yaw_
-  Eigen::Matrix2d R_yaw = Eigen::Matrix2d::Zero();
-  R_yaw << std::cos(X_t(IDX::YAW)), -std::sin(X_t(IDX::YAW)), std::sin(X_t(IDX::YAW)),
-    std::cos(X_t(IDX::YAW));
-  const Eigen::Matrix2d R_yaw_inv = R_yaw.transpose();
+  const typed::Block R_yaw = typed::rotation(typed::get<IDX::YAW>(X_t));
+  const typed::Block R_yaw_inv = typed::transposed(R_yaw);
 
   // position
-  pose_with_cov.pose.position.x = X_t(IDX::X);
-  pose_with_cov.pose.position.y = X_t(IDX::Y);
+  pose_with_cov.pose.position.x = typed::get<IDX::X>(X_t);
+  pose_with_cov.pose.position.y = typed::get<IDX::Y>(X_t);
   pose_with_cov.pose.position.z = z_;
   // quaternion
   {
@@ -552,7 +462,7 @@ bool ConstantTurnRateMotionTracker::getTrackedObject(
     tf2::fromMsg(object_.kinematics.pose_with_covariance.pose.orientation, original_quaternion);
     tf2::Matrix3x3(original_quaternion).getRPY(roll, pitch, yaw);
     tf2::Quaternion filtered_quaternion;
-    filtered_quaternion.setRPY(roll, pitch, X_t(IDX::YAW));
+    filtered_quaternion.setRPY(roll, pitch, typed::get<IDX::YAW>(X_t));
     pose_with_cov.pose.orientation.x = filtered_quaternion.x();
     pose_with_cov.pose.orientation.y = filtered_quaternion.y();
     pose_with_cov.pose.orientation.z = filtered_quaternion.z();
@@ -567,27 +477,24 @@ bool ConstantTurnRateMotionTracker::getTrackedObject(
   }
   // twist
   // twist need to converted to local coordinate
-  const auto vx = X_t(IDX::VX);
+  const auto vx = typed::get<IDX::VX>(X_t);
   twist_with_cov.twist.linear.x = vx;
 
   // ===== covariance transformation =====
   // since covariance in EKF is in map coordinate and output should be in object coordinate,
   // we need to transform covariance
-  Eigen::Matrix2d P_xy_map;
-  P_xy_map << P(IDX::X, IDX::X), P(IDX::X, IDX::Y), P(IDX::Y, IDX::X), P(IDX::Y, IDX::Y);
-
   // rotate covariance with -yaw
-  Eigen::Matrix2d P_xy = R_yaw_inv * P_xy_map * R_yaw_inv.transpose();
+  const typed::Block P_xy = typed::rotated(R_yaw_inv, typed::get_block<IDX::X, IDX::X>(P));
 
   // position covariance
   constexpr double no_info_cov = 1e9;    // no information
   constexpr double z_cov = 1. * 1.;      // TODO(yukkysaito) Currently tentative
   constexpr double yaw_cov = 0.1 * 0.1;  // TODO(yukkysaito) Currently tentative
 
-  pose_with_cov.covariance[XYZRPY_COV_IDX::X_X] = P_xy(IDX::X, IDX::X);
-  pose_with_cov.covariance[XYZRPY_COV_IDX::X_Y] = P_xy(IDX::X, IDX::Y);
-  pose_with_cov.covariance[XYZRPY_COV_IDX::Y_X] = P_xy(IDX::Y, IDX::X);
-  pose_with_cov.covariance[XYZRPY_COV_IDX::Y_Y] = P_xy(IDX::Y, IDX::Y);
+  pose_with_cov.covariance[XYZRPY_COV_IDX::X_X] = P_xy[0];
+  pose_with_cov.covariance[XYZRPY_COV_IDX::X_Y] = P_xy[1];
+  pose_with_cov.covariance[XYZRPY_COV_IDX::Y_X] = P_xy[2];
+  pose_with_cov.covariance[XYZRPY_COV_IDX::Y_Y] = P_xy[3];
   pose_with_cov.covariance[XYZRPY_COV_IDX::Z_Z] = z_cov;
   pose_with_cov.covariance[XYZRPY_COV_IDX::ROLL_ROLL] = no_info_cov;
   pose_with_cov.covariance[XYZRPY_COV_IDX::PITCH_PITCH] = no_info_cov;
@@ -597,7 +504,7 @@ bool ConstantTurnRateMotionTracker::getTrackedObject(
   constexpr double vz_cov = 0.2 * 0.2;  // TODO(Yoshi Ri) Currently tentative
   constexpr double wz_cov = 0.2 * 0.2;  // TODO(yukkysaito) Currently tentative
 
-  twist_with_cov.covariance[XYZRPY_COV_IDX::X_X] = P(IDX::VX, IDX::VX);
+  twist_with_cov.covariance[XYZRPY_COV_IDX::X_X] = typed::get<IDX::VX, IDX::VX>(P);
   twist_with_cov.covariance[XYZRPY_COV_IDX::X_Y] = 0.0;
   twist_with_cov.covariance[XYZRPY_COV_IDX::Y_X] = 0.0;
   twist_with_cov.covariance[XYZRPY_COV_IDX::Y_Y] = no_info_cov;

@@ -16,6 +16,12 @@ find_package(Eigen3 REQUIRED)
 find_package(nlohmann_json REQUIRED) # for debug
 find_package(ament_cmake_gtest REQUIRED)
 
+### The typed Kalman filters: Kalman, TypedLinearAlgebra, SparseLinearAlgebra, mp-units
+find_package(fcarouge-kalman REQUIRED)
+find_package(fcarouge-typed-linear-algebra REQUIRED)
+find_package(fcarouge-sparse-linear-algebra REQUIRED)
+find_package(mp-units REQUIRED)
+
 include_directories(
   SYSTEM
     ${EIGEN3_INCLUDE_DIR}
@@ -37,6 +43,10 @@ ament_auto_add_library(${PROJECT_NAME} SHARED
 
 target_link_libraries(${PROJECT_NAME}
   Eigen3::Eigen
+  fcarouge-kalman::kalman
+  fcarouge-typed-linear-algebra::tlinalg
+  fcarouge-sparse-linear-algebra::slinalg
+  mp-units::mp-units
   yaml-cpp
   nlohmann_json::nlohmann_json # for debug
   ${PROJECT_NAME}_utils

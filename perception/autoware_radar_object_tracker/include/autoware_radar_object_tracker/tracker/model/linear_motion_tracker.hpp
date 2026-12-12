@@ -15,8 +15,8 @@
 #ifndef AUTOWARE_RADAR_OBJECT_TRACKER__TRACKER__MODEL__LINEAR_MOTION_TRACKER_HPP_
 #define AUTOWARE_RADAR_OBJECT_TRACKER__TRACKER__MODEL__LINEAR_MOTION_TRACKER_HPP_
 
-#include "autoware/kalman_filter/kalman_filter.hpp"
 #include "autoware_radar_object_tracker/tracker/model/tracker_base.hpp"
+#include "autoware_radar_object_tracker/tracker/model/typed_kalman_filter.hpp"
 
 #include <string>
 
@@ -24,10 +24,18 @@ namespace autoware::radar_object_tracker
 {
 
 using Label = autoware_perception_msgs::msg::ObjectClassification;
-using autoware::kalman_filter::KalmanFilter;
-
 class LinearMotionTracker : public Tracker
 {
+public:
+  // The position, velocity, and acceleration in the map frame
+  using State = typed::Vector<
+    typed::Length, typed::Length, typed::Speed, typed::Speed, typed::Acceleration,
+    typed::Acceleration>;
+  using KalmanFilter = TypedKalmanFilter<State>;
+  // The measurements: the position, with the velocity when it is trusted
+  using Position = typed::Vector<typed::Length, typed::Length>;
+  using PositionVelocity = typed::Vector<typed::Length, typed::Length, typed::Speed, typed::Speed>;
+
 private:
   autoware_perception_msgs::msg::DetectedObject object_;
   rclcpp::Logger logger_;
@@ -39,8 +47,6 @@ private:
 
   struct EkfParams
   {
-    // dimension
-    char dim_x = 6;
     // system noise
     double q_cov_ax;
     double q_cov_ay;
