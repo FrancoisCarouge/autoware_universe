@@ -137,11 +137,14 @@ LidarMarkerLocalizer::LidarMarkerLocalizer(const rclcpp::NodeOptions & node_opti
   param_.detection.reference_ring_number =
     this->declare_parameter<int64_t>("reference_ring_number");
   validate_ring_parameters(param_.detection);
-  std::vector<double> base_covariance =
+  const std::vector<double> base_covariance =
     this->declare_parameter<std::vector<double>>("base_covariance");
-  for (std::size_t i = 0; i < base_covariance.size(); ++i) {
-    param_.base_covariance[i] = base_covariance[i];
+  if (base_covariance.size() != 36) {
+    throw std::invalid_argument("base_covariance must have 36 elements, a 6 x 6 pose covariance");
   }
+  std::array<double, 36> base_covariance_values{};
+  std::copy(base_covariance.begin(), base_covariance.end(), base_covariance_values.begin());
+  param_.base_covariance = typed::from_row_major<typed::PoseCovariance>(base_covariance_values);
   param_.enable_save_log = this->declare_parameter<bool>("enable_save_log");
   param_.save_file_directory_path =
     this->declare_parameter<std::string>("save_file_directory_path");
@@ -429,17 +432,16 @@ void LidarMarkerLocalizer::main_process(const PointCloud2::ConstSharedPtr & poin
     result.pose.pose.orientation.z);
   const Eigen::Matrix3d map_to_base_link_rotation =
     map_to_base_link_quat.normalized().toRotationMatrix();
-  result.pose.covariance = rotate_covariance(param_.base_covariance, map_to_base_link_rotation);
+  typed::Rotation rotation{};
+  typed::for_each_element<typed::Rotation>([&]<std::size_t Row, std::size_t Column>() {
+    typed::set<Row, Column>(rotation, map_to_base_link_rotation(Row, Column));
+  });
 
   // z is not corrected and is just the EKF's own z, so make it uninformative
   // so that it is not fed back to the EKF as a confident measurement
-  constexpr double z_stddev = 3.0;  // [m]
-  constexpr size_t z_index = 2;
-  for (size_t i = 0; i < 6; ++i) {
-    result.pose.covariance[z_index * 6 + i] = 0.0;
-    result.pose.covariance[i * 6 + z_index] = 0.0;
-  }
-  result.pose.covariance[z_index * 6 + z_index] = z_stddev * z_stddev;
+  constexpr typed::Length z_stddev{3.0 * mp_units::si::metre};
+  result.pose.covariance = typed::to_row_major(
+    typed::with_z_uncorrelated(typed::rotate_position(param_.base_covariance, rotation), z_stddev));
 
   pub_base_link_pose_with_covariance_on_map_->publish(result);
   pub_debug_pose_with_covariance_->publish(result);
@@ -540,28 +542,6 @@ landmark_manager::Landmark LidarMarkerLocalizer::get_nearest_landmark(
     nearest_landmark = landmark;
   }
   return nearest_landmark;
-}
-
-std::array<double, 36> LidarMarkerLocalizer::rotate_covariance(
-  const std::array<double, 36> & src_covariance, const Eigen::Matrix3d & rotation) const
-{
-  std::array<double, 36> ret_covariance = src_covariance;
-
-  Eigen::Matrix3d src_cov;
-  src_cov << src_covariance[0], src_covariance[1], src_covariance[2], src_covariance[6],
-    src_covariance[7], src_covariance[8], src_covariance[12], src_covariance[13],
-    src_covariance[14];
-
-  Eigen::Matrix3d ret_cov;
-  ret_cov = rotation * src_cov * rotation.transpose();
-
-  for (Eigen::Index i = 0; i < 3; ++i) {
-    ret_covariance[i] = ret_cov(0, i);
-    ret_covariance[i + 6] = ret_cov(1, i);
-    ret_covariance[i + 12] = ret_cov(2, i);
-  }
-
-  return ret_covariance;
 }
 
 template <typename PointT>

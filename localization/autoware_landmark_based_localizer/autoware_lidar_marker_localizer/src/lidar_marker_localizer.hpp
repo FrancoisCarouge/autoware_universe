@@ -18,6 +18,7 @@
 #include "autoware/localization_util/smart_pose_buffer.hpp"
 #include "autoware/qos_utils/qos_compatibility.hpp"
 #include "marker_detector.hpp"
+#include "typed_covariance.hpp"
 
 #include <autoware/landmark_manager/landmark_manager.hpp>
 #include <autoware_utils/ros/diagnostics_interface.hpp>
@@ -79,7 +80,7 @@ class LidarMarkerLocalizer : public rclcpp::Node
     double limit_distance_from_self_pose_to_nearest_marker;
     double limit_distance_from_self_pose_to_nearest_marker_y;
     double limit_distance_from_self_pose_to_marker;
-    std::array<double, 36> base_covariance;
+    typed::PoseCovariance base_covariance;
 
     bool enable_save_log;
     std::string save_file_directory_path;
@@ -107,8 +108,6 @@ private:
   landmark_manager::Landmark get_nearest_landmark(
     const geometry_msgs::msg::Pose & self_pose,
     const std::vector<landmark_manager::Landmark> & landmarks) const;
-  std::array<double, 36> rotate_covariance(
-    const std::array<double, 36> & src_covariance, const Eigen::Matrix3d & rotation) const;
   template <typename PointT>
   void output_detected_marker(
     const PointCloud2::ConstSharedPtr & points_msg_ptr, const Pose marker_pose);
