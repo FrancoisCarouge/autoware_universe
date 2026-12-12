@@ -62,6 +62,19 @@ if(BUILD_TESTING)
   target_link_libraries(test_${PROJECT_NAME}_utils
     ${PROJECT_NAME}_utils
   )
+
+  ament_add_gtest(test_${PROJECT_NAME}_models
+    test/test_radar_object_tracker_models.cpp
+  )
+  target_include_directories(test_${PROJECT_NAME}_models PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/include
+  )
+  target_compile_definitions(test_${PROJECT_NAME}_models PRIVATE
+    TRACKING_CONFIG_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/config/tracking/"
+  )
+  target_link_libraries(test_${PROJECT_NAME}_models
+    ${PROJECT_NAME}
+  )
 endif()
 
 # Package

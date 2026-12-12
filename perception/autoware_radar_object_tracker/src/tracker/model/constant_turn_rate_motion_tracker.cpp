@@ -421,8 +421,9 @@ bool ConstantTurnRateMotionTracker::measureWithPose(
     // measure absolute velocity
     Eigen::MatrixXd Vx = Eigen::MatrixXd::Zero(1, 1);
     Vx << object.kinematics.twist_with_covariance.twist.linear.x;
+    Y_list.push_back(Vx);
 
-    Eigen::Matrix2d R_vx = Eigen::MatrixXd::Zero(1, 1);
+    Eigen::MatrixXd R_vx = Eigen::MatrixXd::Zero(1, 1);
     if (!object.kinematics.has_twist_covariance) {
       R_vx << ekf_params_.r_cov_vx;
     } else {
