@@ -27,11 +27,8 @@ endif()
 find_package(eigen3_cmake_module REQUIRED)
 find_package(Eigen3 REQUIRED)
 
-### The typed Kalman filters: Kalman, TypedLinearAlgebra, SparseLinearAlgebra, mp-units
-find_package(fcarouge-kalman REQUIRED)
-find_package(fcarouge-typed-linear-algebra REQUIRED)
-find_package(fcarouge-sparse-linear-algebra REQUIRED)
-find_package(mp-units REQUIRED)
+### The typed Kalman filters: autoware_typed_linear_algebra
+find_package(autoware_typed_linear_algebra REQUIRED)
 include_directories(
   SYSTEM
     ${EIGEN3_INCLUDE_DIR}
@@ -91,10 +88,7 @@ ament_auto_add_library(${PROJECT_NAME} SHARED
 
 target_link_libraries(${PROJECT_NAME}
   Eigen3::Eigen
-  fcarouge-kalman::kalman
-  fcarouge-typed-linear-algebra::tlinalg
-  fcarouge-sparse-linear-algebra::slinalg
-  mp-units::mp-units
+  autoware_typed_linear_algebra::autoware_typed_linear_algebra
   tf2::tf2
   tf2_geometry_msgs::tf2_geometry_msgs
 )
