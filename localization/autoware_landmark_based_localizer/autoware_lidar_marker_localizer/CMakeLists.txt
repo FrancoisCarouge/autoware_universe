@@ -7,10 +7,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(autoware_cmake REQUIRED)
 autoware_package()
 
-### The typed covariances: TypedLinearAlgebra, SparseLinearAlgebra, mp-units
-find_package(fcarouge-typed-linear-algebra REQUIRED)
-find_package(fcarouge-sparse-linear-algebra REQUIRED)
-find_package(mp-units REQUIRED)
+### The typed covariances: autoware_typed_linear_algebra
+find_package(autoware_typed_linear_algebra REQUIRED)
 
 find_package(PCL REQUIRED COMPONENTS common io)
 include_directories(${PCL_INCLUDE_DIRS})
@@ -23,9 +21,7 @@ ament_auto_add_library(${PROJECT_NAME} SHARED
 
 target_link_libraries(${PROJECT_NAME}
   ${PCL_LIBRARIES}
-  fcarouge-typed-linear-algebra::tlinalg
-  fcarouge-sparse-linear-algebra::slinalg
-  mp-units::mp-units
+  autoware_typed_linear_algebra::autoware_typed_linear_algebra
 )
 
 rclcpp_components_register_node(${PROJECT_NAME}

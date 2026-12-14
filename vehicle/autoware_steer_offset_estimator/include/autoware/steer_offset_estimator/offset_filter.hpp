@@ -15,8 +15,7 @@
 #ifndef AUTOWARE__STEER_OFFSET_ESTIMATOR__OFFSET_FILTER_HPP_
 #define AUTOWARE__STEER_OFFSET_ESTIMATOR__OFFSET_FILTER_HPP_
 
-#include "autoware/steer_offset_estimator/kalman_adapter.hpp"
-
+#include <autoware/typed_linear_algebra/kalman.hpp>
 #include <fcarouge/kalman.hpp>
 
 #include <mp-units/systems/si.h>

@@ -8,8 +8,7 @@ autoware_package()
 
 ament_auto_find_build_dependencies()
 find_package(fmt REQUIRED)
-find_package(fcarouge-kalman REQUIRED)
-find_package(mp-units REQUIRED)
+find_package(autoware_typed_linear_algebra REQUIRED)
 
 ament_auto_add_library(${PROJECT_NAME} SHARED
   DIRECTORY src
@@ -19,7 +18,8 @@ ament_target_dependencies(${PROJECT_NAME}
   yaml_cpp_vendor
 )
 
-target_link_libraries(${PROJECT_NAME} yaml-cpp fmt::fmt fcarouge-kalman::kalman mp-units::mp-units)
+target_link_libraries(${PROJECT_NAME} yaml-cpp fmt::fmt
+  autoware_typed_linear_algebra::autoware_typed_linear_algebra)
 
 rclcpp_components_register_node(${PROJECT_NAME}
   PLUGIN "autoware::steer_offset_estimator::SteerOffsetEstimatorNode"
