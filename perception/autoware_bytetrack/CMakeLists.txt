@@ -12,11 +12,8 @@ if(OpenMP_FOUND)
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${OpenMP_CXX_FLAGS}")
 endif()
 find_package(Boost REQUIRED)
-# The typed Kalman filter: Kalman, TypedLinearAlgebra, SparseLinearAlgebra, mp-units
-find_package(fcarouge-kalman REQUIRED)
-find_package(fcarouge-typed-linear-algebra REQUIRED)
-find_package(fcarouge-sparse-linear-algebra REQUIRED)
-find_package(mp-units REQUIRED)
+# The typed Kalman filter: autoware_typed_linear_algebra
+find_package(autoware_typed_linear_algebra REQUIRED)
 
 #
 # Core library
@@ -35,10 +32,7 @@ target_include_directories(${PROJECT_NAME}_lib
   $<INSTALL_INTERFACE:include>
 )
 target_link_libraries(${PROJECT_NAME}_lib
-  fcarouge-kalman::kalman
-  fcarouge-typed-linear-algebra::tlinalg
-  fcarouge-sparse-linear-algebra::slinalg
-  mp-units::mp-units
+  autoware_typed_linear_algebra::autoware_typed_linear_algebra
   yaml-cpp
 )
 
